@@ -1,0 +1,24 @@
+{
+  "case_id": "<与 /input/case.json 一致>",
+  "status": "success | partial | failed | undetermined | refused",
+  "result": {
+    "presentation": "deck.pptx",
+    "evidence_map": ["evidence_map.json", "evidence_map.md"],
+    "render": {"pdf": "deck.pdf", "previews": 0},
+    "slides": 0,
+    "slide_limit": 0,
+    "check_pass": true
+  },
+  "artifacts": ["deck.pptx", "render/", "evidence_map.json",
+                "evidence_map.md", "page_plan.json",
+                "check_report.json", "result.json"],
+  "sources": ["/input/…/paper.pdf", "/input/…/template.pptx"],
+  "uncertainty": [],
+  "change_records": [
+    {"step": "extract", "detail": "pdf_extract：页数/文字层/题注/位图统计"},
+    {"step": "build", "detail": "pptx_build：生成或改写页数与模式"},
+    {"step": "check", "detail": "deck_check：errors/warnings 计数"},
+    {"step": "render", "detail": "渲染 PDF 页数与 PNG 预览数"},
+    {"step": "agent", "detail": "<Agent 补充的关键决策说明>"}
+  ]
+}
