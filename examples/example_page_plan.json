@@ -1,0 +1,44 @@
+{
+  "_comment": "示例片段（非正式案例结果）：6 页组会版中的 2 页，展示字段用法",
+  "case_id": "demo-01",
+  "mode": "new",
+  "slides": [
+    {
+      "id": "S03",
+      "layout": "content",
+      "title": "方法：Encoder-Decoder 全注意力结构",
+      "bullets": [
+        {"text": "Multi-Head Attention，h=8（Section 3.2）", "level": 0},
+        {"text": "Scaled Dot-Product：缩放因子 1/√dk", "level": 1},
+        {"text": "位置编码：sin/cos 位置函数", "level": 0}
+      ],
+      "images": [
+        {"file": "/app/work/extract/pages/page-03.png",
+         "box": "right",
+         "caption": "Figure 1 模型总体结构（论文第 3 页）"}
+      ],
+      "notes": "本页约 1.5 分钟。过渡：问题明确了，看作者怎么用纯注意力解决。强调：右图是 Figure 1 原图，无任何循环/卷积模块；这是结构示意图，数值不从这里读。防问答：缩放因子细节引 Section 3.2.1（第 4 页）。",
+      "evidence": [
+        {"type": "figure", "ref": "Figure 1", "page": 3,
+         "quote": "Figure 1: The Transformer - model architecture.",
+         "note": "示意图"}
+      ]
+    },
+    {
+      "id": "S04",
+      "layout": "content",
+      "title": "结果：WMT14 英德 28.4 BLEU，超越既往最优",
+      "bullets": [
+        {"text": "EN-DE 28.4 BLEU，超最优 2.0（Table 2）", "level": 0},
+        {"text": "EN-FR 41.8 BLEU，训练仅 3.5 天", "level": 0},
+        {"text": "训练成本为同期模型的一部分", "level": 0}
+      ],
+      "notes": "本页约 2 分钟。强调：三个数字逐字来自 Table 2（第 8 页），BLEU 越高越好；限定条件是在 WMT14 两个语言对上。防问答：训练细节引 Section 5；与 ConvS2S 的对比引 Table 2 第 3 行。",
+      "evidence": [
+        {"type": "table", "ref": "Table 2", "page": 8,
+         "quote": "Table 2: The Transformer achieves better BLEU scores than previous",
+         "note": "本文结果"}
+      ]
+    }
+  ]
+}
