@@ -208,21 +208,52 @@ def main(argv=None):
         "uncertainty": uncertainty,
         "change_records": change_records,
     }
-    # output_contract 字段对齐：缺什么补什么（null + 说明）
+    # output_contract 字段对齐：先按字段名关键词映射到已产出的工件
+    # 自动填充（并留痕），映射不上的置 null 并列入 uncertainty，
+    # 由 Agent 落盘前补齐。
+    field_keys = []
     if isinstance(fields, dict):
-        for k in fields:
-            if k not in result:
-                result[k] = None
-                uncertainty.append(
-                    "output_contract 字段 %s 无法由脚本自动填写，"
-                    "需 Agent 按任务要求补充" % k)
+        field_keys = [k for k in fields if isinstance(k, str)]
     elif isinstance(fields, list):
-        for k in fields:
-            if isinstance(k, str) and k not in result:
-                result[k] = None
-                uncertainty.append(
-                    "output_contract 字段 %s 无法由脚本自动填写，"
-                    "需 Agent 按任务要求补充" % k)
+        field_keys = [k for k in fields if isinstance(k, str)]
+    render_pdf = os.path.basename(rreport["pdf"]) if rreport.get("pdf") \
+        else None
+    field_hints = [
+        (("present", "slide", "deck", "ppt", "演示", "幻灯"),
+         "deck.pptx" if deck_ok else None),
+        (("evidence", "map", "映射", "溯源", "source"),
+         ["evidence_map.json", "evidence_map.md"]),
+        (("render", "pdf", "preview", "预览", "导出"),
+         ("render/" + render_pdf) if render_pdf else None),
+        (("note", "speaker", "讲稿", "备注", "script"),
+         "deck.pptx 每页备注页（演讲者备注）" if deck_ok else None),
+        (("gold", "金标准", "standard"), "evidence_map.md"),
+        (("plan", "outline", "大纲"), "page_plan.json"),
+        (("check", "report", "核验", "verify"), "check_report.json"),
+    ]
+    autofilled = []
+    for k in field_keys:
+        if k in result:
+            continue
+        kl = k.lower()
+        value, hit = None, False
+        for keys, val in field_hints:
+            if any(kw in kl for kw in keys):
+                value, hit = val, True
+                break
+        if hit and value is not None:
+            result[k] = value
+            autofilled.append(k)
+        else:
+            result[k] = None
+            uncertainty.append(
+                "output_contract 字段 %s 无法由脚本自动填写，"
+                "需 Agent 按任务要求补充" % k)
+    if autofilled:
+        change_records.append({
+            "step": "contract",
+            "detail": "output_contract 字段按工件自动填充：%s"
+                      % ", ".join(autofilled)})
     result.update(extra)
     result["uncertainty"] = uncertainty
 
