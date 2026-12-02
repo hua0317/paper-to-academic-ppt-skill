@@ -1,0 +1,35 @@
+{
+  "_comment": "示例（非正式案例结果）：与 example_page_plan.json 对应的页级证据映射（页级金标准）片段，展示字段用法",
+  "case_id": "demo-01",
+  "slide_count": 2,
+  "pages": [
+    {
+      "slide_id": "S03",
+      "action": "new",
+      "target_slide": null,
+      "claim": "方法：Encoder-Decoder 全注意力结构",
+      "layout": "content",
+      "figures": ["p03-001.png"],
+      "evidence": [
+        {"type": "figure", "ref": "Figure 1", "page": 3,
+         "quote": "Figure 1: The Transformer - model architecture.",
+         "note": "示意图"}
+      ],
+      "notes_present": true
+    },
+    {
+      "slide_id": "S04",
+      "action": "new",
+      "target_slide": null,
+      "claim": "结果：WMT14 英德 28.4 BLEU，超越既往最优",
+      "layout": "content",
+      "figures": [],
+      "evidence": [
+        {"type": "table", "ref": "Table 2", "page": 8,
+         "quote": "Table 2: The Transformer achieves better BLEU scores than previous",
+         "note": "本文结果"}
+      ],
+      "notes_present": true
+    }
+  ]
+}
