@@ -153,6 +153,6 @@ python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
 - `scripts/deck_check.py`：九项机器门禁（结构/页数/备注/溢出/图片/证据/模板/渲染/字体）。
 - `scripts/build_result.py`：交付组装与 `result.json`/证据映射生成。
 - `scripts/selfcheck.py`：内置回归题集（9 用例），修改脚本后先复跑。
-- `references/`：主线提取、证据规则、版面规则、备注规则、异常细目、result 契约。
+- `references/`：主线提取、证据规则、版面规则、备注规则、异常细目、result 契约、增益设计与创新证据（evaluation_design.md）。
 - `assets/`：page_plan / evidence_map / result 三个 JSON Schema。
 - `examples/minimal_example.md`：最小调用示例（示意输出已标明为示例）。
