@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "page_plan — 论文转学术 PPT 的页级计划",
+  "type": "object",
+  "required": ["case_id", "mode", "slides"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "mode": {"enum": ["new", "edit"]},
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "layout", "title", "notes", "evidence"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Z]"},
+          "action": {"enum": ["new", "replace", "keep", "drop"],
+                     "default": "new",
+                     "description": "edit 模式必填；new 模式恒为 new"},
+          "target_slide": {"type": ["integer", "null"],
+                           "description": "replace/drop 的既有页序号（1 起）"},
+          "layout": {"enum": ["title", "content", "two_content",
+                              "section", "blank"]},
+          "layout_explicit": {"type": "boolean", "default": false,
+                              "description": "replace 时是否强制换版式"},
+          "title": {"type": "string", "maxLength": 60,
+                    "description": "该页主张（结论句），≤30 字为宜"},
+          "subtitle": {"type": "string",
+                       "description": "仅 title 版式：论文题名/汇报人"},
+          "bullets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["text"],
+              "properties": {
+                "text": {"type": "string", "maxLength": 80},
+                "level": {"type": "integer", "minimum": 0, "maximum": 2,
+                          "default": 0},
+                "font_size": {"type": ["integer", "null"],
+                              "description": "百point（1800=18pt），一般省略继承版式"}
+              }
+            }
+          },
+          "body2": {"type": "array",
+                    "description": "two_content 版式的第二栏，结构同 bullets"},
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["file"],
+              "properties": {
+                "file": {"type": "string",
+                         "description": "提取产物的真实路径（images/ 或 pages/）"},
+                "box": {"enum": ["right", "left", "full", "bottom",
+                                 "center"], "default": "right"},
+                "x": {"type": ["integer", "null"]},
+                "y": {"type": ["integer", "null"]},
+                "cx": {"type": ["integer", "null"]},
+                "cy": {"type": ["integer", "null"]},
+                "caption": {"type": "string",
+                            "description": "Figure N 说明（论文第 N 页）"}
+              }
+            }
+          },
+          "notes": {"type": "string", "minLength": 20,
+                    "description": "讲解备注：过渡+强调+防问答，60–150 字"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type", "ref", "page"],
+              "properties": {
+                "type": {"enum": ["figure", "table", "section",
+                                  "quote", "data"]},
+                "ref": {"type": "string"},
+                "page": {"type": "integer", "minimum": 1},
+                "quote": {"type": "string"},
+                "note": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
