@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "evidence_map — 页级证据映射（页级金标准）",
+  "type": "object",
+  "required": ["case_id", "slide_count", "pages"],
+  "properties": {
+    "case_id": {"type": "string"},
+    "slide_count": {"type": "integer"},
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide_id", "claim", "evidence"],
+        "properties": {
+          "slide_id": {"type": "string"},
+          "action": {"enum": ["new", "replace", "keep"]},
+          "target_slide": {"type": ["integer", "null"]},
+          "claim": {"type": "string",
+                    "description": "该页主张（= 页标题）"},
+          "layout": {"type": "string"},
+          "figures": {"type": "array", "items": {"type": "string"},
+                      "description": "该页实际挂图文件名"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type", "ref", "page"],
+              "properties": {
+                "type": {"enum": ["figure", "table", "section",
+                                  "quote", "data"]},
+                "ref": {"type": "string"},
+                "page": {"type": "integer"},
+                "quote": {"type": "string"},
+                "note": {"type": "string"}
+              }
+            }
+          },
+          "notes_present": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}
