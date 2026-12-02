@@ -44,7 +44,7 @@ scripts/pptx_build.py        纯标准库 PPTX 构建/编辑（模板保真）
 scripts/pptx_render.py       LibreOffice 渲染 PDF+PNG
 scripts/deck_check.py        九项机器门禁
 scripts/build_result.py      交付组装 + result.json + 证据映射
-scripts/selfcheck.py         回归题集（7 用例）
+scripts/selfcheck.py         回归题集（9 用例）
 references/storyline.md      主线提取与页级主张设计
 references/evidence_rules.md 证据映射规则
 references/layout_rules.md   模板约束与版面适配
