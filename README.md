@@ -51,6 +51,8 @@ references/layout_rules.md   模板约束与版面适配
 references/notes_rules.md    讲解备注规则
 references/exceptions.md     异常处理细目
 references/result_contract.md result.json 契约
+references/evaluation_design.md 增益设计、创新边界与失效模式档案
 assets/*.schema.json         page_plan / evidence_map / result 结构
-examples/                    最小调用示例与示例 page_plan（已标明示例）
+examples/                    最小调用示例、示例 page_plan 与示例
+                             evidence_map（均已标明示例）
 ```
