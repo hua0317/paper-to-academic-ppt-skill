@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""deck_check.py — 学术 PPT 成品的机器核验门禁（构建后、交付前必跑）。
+
+核验项（errors 阻断交付，warnings 记入 result.json 的 uncertainty）：
+  structure   包结构：必需部件、全部 rels 目标可解析、内容类型覆盖、XML 可解析
+  slide_limit 页数不超过 brief.json 的 slide_limit
+  notes       每页有备注、备注不复制页面正文（相似度 < 0.9）、备注长度 ≥ 20 字
+  overflow    文本溢出估计：按版式继承的占位符框与字号估算行高，>110% 报错
+  images      每个 <p:pic> 的 blip 关系可解析、媒体部件存在且签名有效
+  evidence    page_plan 中每条 figure/table 证据引用必须在 captions.json 中存在；
+              附带 quote 必须能在 fulltext.md 中检索到（归一化后）
+  template    母版/版式/主题部件与模板逐字节一致（未被覆盖）
+  render      渲染 PDF 页数 == deck 页数（提供 --render-report 时）
+  fonts       deck 显式字体在 fc-list 中可找到（fc-list 缺失则跳过）
+
+退出码：0 通过；1 有 errors；2 用法错误。
+"""
+import argparse
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+import xml.etree.ElementTree as ET
+
+NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+REL_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+CT_DEFAULTS = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+               "gif": "image/gif", "bmp": "image/bmp", "emf": "image/x-emf",
+               "wmf": "image/x-wmf", "svg": "image/svg+xml"}
+
+
+def normalize(t):
+    return (t.replace("ﬁ", "fi").replace("ﬂ", "fl").replace("ﬀ", "ff")
+             .replace("ﬃ", "ffi").replace("−", "-").replace("–", "-")
+             .replace("’", "'").replace("“", '"').replace("”", '"'))
+
+
+def norm_label(s):
+    """图表编号归一化：Fig./Figure 等价、大小写与空白折叠。"""
+    s = normalize(s).lower().strip()
+    s = re.sub(r"^fig(?:\.|\s+)", "figure ", s)  # Fig./Fig 等价 Figure；
+                                                # 不得误伤 "figure" 本身
+    s = re.sub(r"\s+", " ", s)
+    return s
+
+
+def squash(s):
+    """去除全部空白后的文本（跨行 quote 比对用）。"""
+    return re.sub(r"\s+", "", normalize(s))
+
+
+def char_width_em(ch):
+    o = ord(ch)
+    if o >= 0x2E80:      # CJK 及全角
+        return 1.0
+    if ch == " ":
+        return 0.3
+    return 0.55          # 拉丁/数字平均
+
+
+def est_lines(text, box_w_emu, font_pt):
+    """估算一段文字在给定框宽内的行数。"""
+    if not text.strip():
+        return 0
+    usable_pt = box_w_emu / 12700.0 * 0.92   # EMU->pt，留 8% 边距
+    if font_pt <= 0:
+        font_pt = 18.0
+    width_em = sum(char_width_em(c) for c in text)
+    return max(1, int(width_em * font_pt / usable_pt + 0.999))
+
+
+class Deck:
+    def __init__(self, path):
+        self.path = path
+        self.parts = {}
+        with zipfile.ZipFile(path, "r") as z:
+            for n in z.namelist():
+                self.parts[n] = z.read(n)
+
+    def text(self, name):
+        return self.parts[name].decode("utf-8", "replace")
+
+    def slides(self):
+        pres = self.text("ppt/presentation.xml")
+        rels = parse_rels(self.text("ppt/_rels/presentation.xml.rels"))
+        rid2t = {r[0]: r[2] for r in rels}
+        out = []
+        for m in re.finditer(r'<p:sldId[^>]*r:id="([^"]+)"', pres):
+            t = rid2t.get(m.group(1))
+            if t:
+                out.append("ppt/" + t.lstrip("/"))
+        return out
+
+
+def parse_rels(xml_text):
+    rels = []
+    for m in re.finditer(r"<Relationship\b[^>]*>", xml_text):
+        tag = m.group(0)
+        rid = re.search(r'Id="([^"]+)"', tag)
+        rtype = re.search(r'Type="([^"]+)"', tag)
+        target = re.search(r'Target="([^"]+)"', tag)
+        mode = re.search(r'TargetMode="([^"]+)"', tag)
+        if rid and rtype and target:
+            rels.append((rid.group(1), rtype.group(1), target.group(1),
+                         mode.group(1) if mode else ""))
+    return rels
+
+
+def rels_base(part):
+    d, b = os.path.split(part)
+    return d + "/_rels/" + b + ".rels"
+
+
+def resolve_target(part, target):
+    if target.startswith("/"):
+        return target.lstrip("/")
+    base = os.path.dirname(part)
+    return os.path.normpath(os.path.join(base, target)).replace("\\", "/")
+
+
+def ph_boxes(deck, slide_part, errors, warnings):
+    """返回该页各占位符的框 (type, idx) -> box，以及显式文本框列表。"""
+    boxes = {}
+    layout_part = None
+    rn = rels_base(slide_part)
+    if rn in deck.parts:
+        for rid, rtype, target, _m in parse_rels(deck.text(rn)):
+            if rtype.endswith("/slideLayout"):
+                layout_part = resolve_target("ppt/slides/x", target)
+    pres = deck.text("ppt/presentation.xml")
+    m = re.search(r'<p:sldSz[^>]*cx="(\d+)"[^>]*cy="(\d+)"', pres)
+    scx, scy = (int(m.group(1)), int(m.group(2))) if m else (9144000,
+                                                             6858000)
+    def harvest(part_name, into):
+        if part_name not in deck.parts:
+            return
+        try:
+            root = ET.fromstring(deck.parts[part_name])
+        except ET.ParseError:
+            warnings.append("版式/母版解析失败：%s" % part_name)
+            return
+        for sp in root.iter("{%s}sp" % NS_P):
+            ph = sp.find(".//{%s}ph" % NS_P)
+            if ph is None:
+                continue
+            xf = sp.find(".//{%s}xfrm" % NS_A)
+            if xf is None:
+                continue
+            off = xf.find("{%s}off" % NS_A)
+            ext = xf.find("{%s}ext" % NS_A)
+            if off is not None and ext is not None:
+                key = (ph.get("type", "body"), ph.get("idx", "0"))
+                into.setdefault(key, (int(off.get("x", 0)),
+                                      int(off.get("y", 0)),
+                                      int(ext.get("cx", 0)),
+                                      int(ext.get("cy", 0))))
+
+    if layout_part:
+        harvest(layout_part, boxes)
+        # 母版回退：版式占位符无显式坐标时从母版补
+        lr = rels_base(layout_part)
+        if lr in deck.parts:
+            for rid, rtype, target, _m in parse_rels(deck.text(lr)):
+                if rtype.endswith("/slideMaster"):
+                    harvest(resolve_target("ppt/slideLayouts/x", target),
+                            boxes)
+    return boxes, (scx, scy)
+
+
+def layout_font_pt(deck, slide_part):
+    """从版式/母版 lstStyle 估算正文字号（pt）；失败返回 18。"""
+    rn = rels_base(slide_part)
+    layout_part = None
+    if rn in deck.parts:
+        for rid, rtype, target, _m in parse_rels(deck.text(rn)):
+            if rtype.endswith("/slideLayout"):
+                layout_part = resolve_target("ppt/slides/x", target)
+    for part in ([layout_part] if layout_part else []):
+        if part in deck.parts:
+            m = re.search(r'<a:lvl1pPr[^>]*>.*?sz="(\d+)"',
+                          deck.text(part), re.S)
+            if m:
+                return int(m.group(1)) / 100.0
+    for name in deck.parts:
+        if re.match(r"ppt/slideMasters/slideMaster\d+\.xml$", name):
+            m = re.search(r"<p:bodyStyle>.*?sz=\"(\d+)\"",
+                          deck.text(name), re.S)
+            if m:
+                return int(m.group(1)) / 100.0
+    return 18.0
+
+
+def slide_texts(root):
+    """提取一页的全部文本：按 sp 分组。"""
+    groups = []
+    for sp in root.iter("{%s}sp" % NS_P):
+        texts = [t.text or "" for t in sp.iter("{%s}t" % NS_A)]
+        ph = sp.find(".//{%s}ph" % NS_P)
+        phtype = ph.get("type", "body") if ph is not None else "textbox"
+        joined = "".join(texts).strip()
+        if joined:
+            groups.append((phtype, joined))
+    return groups
+
+
+def notes_text_of(deck, slide_part):
+    rn = rels_base(slide_part)
+    if rn not in deck.parts:
+        return None
+    for rid, rtype, target, _m in parse_rels(deck.text(rn)):
+        if rtype.endswith("/notesSlide"):
+            npart = resolve_target("ppt/slides/x", target)
+            if npart in deck.parts:
+                try:
+                    root = ET.fromstring(deck.parts[npart])
+                except ET.ParseError:
+                    return None
+                out = []
+                for sp in root.iter("{%s}sp" % NS_P):
+                    ph = sp.find(".//{%s}ph" % NS_P)
+                    if ph is not None and ph.get("type") == "body":
+                        out.extend(t.text or ""
+                                   for t in sp.iter("{%s}t" % NS_A))
+                return "".join(out).strip()
+    return None
+
+
+def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
+          template_path, render_report_path, out_path):
+    errors, warnings = [], []
+    try:
+        deck = Deck(deck_path)
+    except (zipfile.BadZipFile, KeyError, OSError) as exc:
+        print("CHECK-FATAL: deck 无法打开：%s" % exc, file=sys.stderr)
+        return 2, None
+
+    # ---- structure -------------------------------------------------
+    for req in ("[Content_Types].xml", "ppt/presentation.xml",
+                "ppt/_rels/presentation.xml.rels", "_rels/.rels"):
+        if req not in deck.parts:
+            errors.append("structure: 缺必需部件 %s" % req)
+    ct = deck.text("[Content_Types].xml") if "[Content_Types].xml" in \
+        deck.parts else ""
+    overrides = set(re.findall(r'PartName="([^"]+)"', ct))
+    defaults = set(re.findall(r'<Default Extension="([^"]+)"', ct))
+    for name in deck.parts:
+        if name.endswith(".rels"):
+            continue
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if "/" + name not in overrides and ext not in defaults \
+                and ext not in CT_DEFAULTS:
+            errors.append("structure: 部件 %s 无内容类型登记" % name)
+    for name in list(deck.parts):
+        if not name.endswith(".rels"):
+            continue
+        if name == "_rels/.rels":
+            src_part = ""           # 包根关系：目标相对包根
+        else:
+            src_part = name.replace("/_rels/", "/")[:-5]
+        try:
+            rels = parse_rels(deck.text(name))
+        except Exception:
+            errors.append("structure: rels 无法解析 %s" % name)
+            continue
+        for rid, rtype, target, mode in rels:
+            if mode == "External":
+                continue
+            tgt = resolve_target(src_part, target)
+            if tgt not in deck.parts:
+                errors.append("structure: %s 的关系 %s -> %s 目标不存在"
+                              % (name, rid, target))
+    # 全部 XML 可解析
+    for name in deck.parts:
+        if name.endswith(".xml") or name.endswith(".rels"):
+            try:
+                ET.fromstring(deck.parts[name])
+            except ET.ParseError as exc:
+                errors.append("structure: XML 解析失败 %s: %s"
+                              % (name, str(exc)[:80]))
+
+    slides = deck.slides() if "ppt/presentation.xml" in deck.parts else []
+    n_slides = len(slides)
+
+    # ---- brief / slide_limit ----------------------------------------
+    brief = {}
+    if brief_path and os.path.isfile(brief_path):
+        with open(brief_path, encoding="utf-8") as f:
+            brief = json.load(f)
+    limit = brief.get("slide_limit")
+    if isinstance(limit, str):
+        m = re.search(r"\d+", limit)
+        limit = int(m.group()) if m else None
+    elif limit is not None:
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = None
+    if limit and n_slides > limit:
+        errors.append("slide_limit: 成品 %d 页 > 上限 %d"
+                      % (n_slides, limit))
+    if limit and n_slides < max(1, limit - 4):
+        warnings.append("slide_limit: 成品 %d 页，明显低于上限 %d，"
+                        "主线可能不完整" % (n_slides, limit))
+
+    # ---- notes / overflow / images ----------------------------------
+    for i, sp in enumerate(slides, 1):
+        if sp not in deck.parts:
+            errors.append("structure: sldIdLst 指向缺失部件 %s" % sp)
+            continue
+        try:
+            root = ET.fromstring(deck.parts[sp])
+        except ET.ParseError:
+            errors.append("structure: 第 %d 页 XML 无法解析" % i)
+            continue
+        groups = slide_texts(root)
+        body_text = " ".join(t for k, t in groups
+                             if k in ("body", "textbox", "obj"))
+        notes = notes_text_of(deck, sp)
+        if notes is None:
+            errors.append("notes: 第 %d 页无备注页" % i)
+        else:
+            plain = re.sub(r"\s+", "", notes)
+            if len(plain) < 20:
+                warnings.append("notes: 第 %d 页备注过短（%d 字）"
+                                % (i, len(plain)))
+            nt = re.sub(r"[\s，。、；：,.;:（）()\-—]", "", notes)
+            bt2 = re.sub(r"[\s，。、；：,.;:（）()\-—]", "", body_text)
+            if bt2 and nt:
+                sim = difflib.SequenceMatcher(None, nt, bt2).ratio()
+                if sim > 0.9 and len(nt) > 30:
+                    warnings.append("notes: 第 %d 页备注与页面文字重复度 "
+                                    "%.2f，起不到讲解提示作用" % (i, sim))
+        # overflow
+        boxes, (scx, scy) = ph_boxes(deck, sp, errors, warnings)
+        font_pt = layout_font_pt(deck, sp)
+        for sp_el in root.iter("{%s}sp" % NS_P):
+            ph = sp_el.find(".//{%s}ph" % NS_P)
+            texts = []
+            sizes = []
+            for p_el in sp_el.iter("{%s}p" % NS_A):
+                t = "".join(x.text or "" for x in
+                            p_el.iter("{%s}t" % NS_A))
+                if t.strip():
+                    texts.append(t)
+                for rpr in p_el.iter("{%s}rPr" % NS_A):
+                    if rpr.get("sz"):
+                        sizes.append(int(rpr.get("sz")) / 100.0)
+            if not texts:
+                continue
+            if ph is not None:
+                key = (ph.get("type", "body"), ph.get("idx", "0"))
+                box = boxes.get(key) or boxes.get((key[0], "0"))
+            else:
+                xf = sp_el.find(".//{%s}xfrm" % NS_A)
+                box = None
+                if xf is not None:
+                    off = xf.find("{%s}off" % NS_A)
+                    ext = xf.find("{%s}ext" % NS_A)
+                    if off is not None and ext is not None:
+                        box = (int(off.get("x", 0)), int(off.get("y", 0)),
+                               int(ext.get("cx", 0)), int(ext.get("cy", 0)))
+            if not box or box[2] == 0 or box[3] == 0:
+                continue
+            sz = max(sizes) if sizes else font_pt
+            need_lines = sum(est_lines(t, box[2], sz) for t in texts)
+            need_pt = need_lines * sz * 1.25
+            avail_pt = box[3] / 12700.0
+            ratio = need_pt / avail_pt if avail_pt else 0
+            label = "title" if (ph is not None and
+                                ph.get("type") in ("title", "ctrTitle")) \
+                else "body"
+            if ratio > 1.10:
+                errors.append("overflow: 第 %d 页 %s 文本约需 %.0fpt，"
+                              "超出框高 %.0fpt（%.0f%%）"
+                              % (i, label, need_pt, avail_pt, ratio * 100))
+            elif ratio > 0.95:
+                warnings.append("overflow: 第 %d 页 %s 接近溢出（%.0f%%）"
+                                % (i, label, ratio * 100))
+        # images
+        rn = rels_base(sp)
+        rels = parse_rels(deck.text(rn)) if rn in deck.parts else []
+        rid2t = {r[0]: r for r in rels}
+        for blip in root.iter("{%s}blip" % NS_A):
+            embed = blip.get("{%s}embed" % NS_R)
+            if not embed:
+                continue
+            rel = rid2t.get(embed)
+            if not rel:
+                errors.append("images: 第 %d 页图片关系 %s 未登记"
+                              % (i, embed))
+                continue
+            tgt = resolve_target(sp, rel[2])
+            if tgt not in deck.parts:
+                errors.append("images: 第 %d 页图片部件缺失 %s" % (i, tgt))
+            else:
+                head = deck.parts[tgt][:4]
+                if not (head[:3] == b"\xff\xd8\xff"
+                        or head == b"\x89PNG"
+                        or head[:2] == b"GI"):
+                    warnings.append("images: 第 %d 页 %s 非 PNG/JPEG/GIF"
+                                    "签名，渲染可能失败" % (i, tgt))
+
+    # ---- evidence ----------------------------------------------------
+    plan = {}
+    if plan_path and os.path.isfile(plan_path):
+        with open(plan_path, encoding="utf-8") as f:
+            plan = json.load(f)
+    caps = []
+    if captions_path and os.path.isfile(captions_path):
+        with open(captions_path, encoding="utf-8") as f:
+            caps = json.load(f)
+    fulltext = ""
+    if fulltext_path and os.path.isfile(fulltext_path):
+        with open(fulltext_path, encoding="utf-8") as f:
+            fulltext = normalize(f.read())
+    cap_labels = {norm_label(c.get("label", "")) for c in caps}
+    fulltext_sq = squash(fulltext) if fulltext else ""
+    n_evid = 0
+    for slide in plan.get("slides") or []:
+        if slide.get("action") in ("drop", "keep"):
+            continue
+        evid = slide.get("evidence") or []
+        if not evid and slide.get("layout") not in ("title",):
+            warnings.append("evidence: %s 页无证据定位记录"
+                            % slide.get("id"))
+        for ev in evid:
+            n_evid += 1
+            if ev.get("type") in ("figure", "table"):
+                ref = norm_label(ev.get("ref", ""))
+                if ref and not any(ref.startswith(c) or c.startswith(ref)
+                                   for c in cap_labels if c):
+                    errors.append("evidence: %s 引用的 %s 在论文题注中"
+                                  "不存在（张冠李戴风险）"
+                                  % (slide.get("id"), ev.get("ref")))
+            if not ev.get("page"):
+                warnings.append("evidence: %s 的 %s 缺页码定位"
+                                % (slide.get("id"), ev.get("ref")))
+            quote = ev.get("quote")
+            if quote and fulltext_sq:
+                if squash(quote) not in fulltext_sq:
+                    warnings.append("evidence: %s 的 quote 未在原文中"
+                                    "检索到：%s…"
+                                    % (slide.get("id"), quote[:40]))
+    if n_evid == 0:
+        errors.append("evidence: 全稿无任何证据定位记录")
+
+    # ---- template preservation --------------------------------------
+    if template_path and os.path.isfile(template_path):
+        with zipfile.ZipFile(template_path, "r") as z:
+            tparts = {n: z.read(n) for n in z.namelist()}
+        for n, data in tparts.items():
+            if re.match(r"ppt/(slideMasters|slideLayouts|theme)/", n):
+                if n not in deck.parts:
+                    errors.append("template: 模板部件 %s 在成品中缺失" % n)
+                elif deck.parts[n] != data:
+                    errors.append("template: 模板部件 %s 被修改（母版/版式"
+                                  "/主题必须保持原样）" % n)
+
+    # ---- render -------------------------------------------------------
+    if render_report_path and os.path.isfile(render_report_path):
+        with open(render_report_path, encoding="utf-8") as f:
+            rr = json.load(f)
+        if not rr.get("pdf"):
+            warnings.append("render: 无渲染 PDF（%s）"
+                            % "; ".join(rr.get("warnings", [])))
+        elif rr.get("pdf_pages") and rr["pdf_pages"] != n_slides:
+            errors.append("render: PDF 页数 %d ≠ deck 页数 %d（渲染崩坏"
+                          "或缺页）" % (rr["pdf_pages"], n_slides))
+    else:
+        warnings.append("render: 未提供渲染报告，版面未做真实渲染核验")
+
+    # ---- fonts --------------------------------------------------------
+    if shutil.which("fc-list"):
+        try:
+            out = subprocess.run(["fc-list", ":", "family"],
+                                 capture_output=True, timeout=60).stdout
+            installed = {x.strip().lower()
+                         for x in out.decode("utf-8", "replace").split("\n")}
+            used = set()
+            for name in deck.parts:
+                if name.endswith(".xml") and \
+                        re.match(r"ppt/(slides|notesSlides)/", name):
+                    used.update(re.findall(
+                        r'typeface="([^"+][^"]*)"', deck.text(name)))
+            missing = {f for f in used
+                       if f.lower() not in installed
+                       and not any(f.lower() in i for i in installed)}
+            for f in sorted(missing):
+                warnings.append("fonts: 字体 %s 本机缺失，换机可能替换"
+                                % f)
+        except Exception:
+            pass
+
+    report = {"deck": deck_path, "slides": n_slides,
+              "slide_limit": limit,
+              "errors": errors, "warnings": warnings,
+              "evidence_refs_checked": n_evid,
+              "pass": not errors}
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+    return (1 if errors else 0), report
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="学术 PPT 机器核验门禁")
+    ap.add_argument("--deck", required=True)
+    ap.add_argument("--plan", help="page_plan.json")
+    ap.add_argument("--captions", help="captions.json")
+    ap.add_argument("--fulltext", help="fulltext.md")
+    ap.add_argument("--brief", help="brief.json（页数上限等约束）")
+    ap.add_argument("--template", help="原始模板（保真比对）")
+    ap.add_argument("--render-report", help="render_report.json")
+    ap.add_argument("--out", help="check_report.json 输出路径")
+    args = ap.parse_args(argv)
+    rc, report = check(args.deck, args.plan, args.captions, args.fulltext,
+                       args.brief, args.template, args.render_report,
+                       args.out)
+    if report is None:
+        return 2
+    for e in report["errors"]:
+        print("ERROR: %s" % e, file=sys.stderr)
+    for w in report["warnings"]:
+        print("WARN: %s" % w, file=sys.stderr)
+    print("%s: %d slides, %d errors, %d warnings"
+          % ("PASS" if rc == 0 else "FAIL", report["slides"],
+             len(report["errors"]), len(report["warnings"])))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
