@@ -14,6 +14,40 @@ description: 把科研论文/研究材料重组为可讲、可核验、可编辑
 3. **模板不破**：在模板的母版/版式/占位符规则内排版，不覆盖标题样式、页脚与配色；长文本不溢出。
 4. **可讲可复核**：每页有与页面文字不重复的讲解备注；成品可打开、可放映、可逐页编辑，并有真实渲染的 PDF/PNG 预览供复核。
 
+## 快速开始（5 步，先跑通再按后文细则打磨）
+
+```bash
+SK=/skills/weekly-skill
+# 1. 提取（写 stub result.json 保底）
+python3 $SK/scripts/pdf_extract.py /input/<论文>.pdf \
+    --out /app/work/extract --output /app/output --case /input/case.json
+# 2. 读 extract/digest.md 与 captions.json，按第 2 步规则写
+#    /app/work/page_plan.json 与 /app/work/brief.json
+# 3. 构建
+python3 $SK/scripts/pptx_build.py --plan /app/work/page_plan.json \
+    --template /input/<模板>.pptx \
+    --out /app/output/deck.pptx --report /app/work/build_log.json
+# 4. 渲染 + 门禁（渲染器缺失不影响其余核验）
+python3 $SK/scripts/pptx_render.py --deck /app/output/deck.pptx \
+    --outdir /app/output/render --report /app/work/render_report.json
+python3 $SK/scripts/deck_check.py --deck /app/output/deck.pptx \
+    --plan /app/work/page_plan.json \
+    --captions /app/work/extract/captions.json \
+    --fulltext /app/work/extract/fulltext.md \
+    --brief /app/work/brief.json --template /input/<模板>.pptx \
+    --render-report /app/work/render_report.json \
+    --meta /app/work/extract/meta.json \
+    --out /app/work/check_report.json
+# 5. 组装（含 output_contract 字段自动填充）
+python3 $SK/scripts/build_result.py --case /input/case.json \
+    --brief /app/work/brief.json --plan /app/work/page_plan.json \
+    --check /app/work/check_report.json \
+    --build-log /app/work/build_log.json \
+    --render-report /app/work/render_report.json --outdir /app/output \
+    --include /app/output/deck.pptx --include /app/output/render \
+    --include /app/work/page_plan.json --include /app/work/check_report.json
+```
+
 ## 运行时约定（Harbor 评测环境）
 
 - 输入：`/input/case.json` 与 `/input/task.md`；论文 PDF、模板、起始 deck 的路径以这两个文件的实际内容为准，**必须读实际文件**，不得凭题名或领域标签臆测内容。
@@ -105,6 +139,7 @@ python3 <SKILL_DIR>/scripts/deck_check.py --deck /app/output/deck.pptx \
     --fulltext /app/work/extract/fulltext.md --brief /app/work/brief.json \
     --template /input/…/template.pptx \
     --render-report /app/work/render_report.json \
+    --meta /app/work/extract/meta.json \
     --out /app/work/check_report.json
 ```
 
@@ -152,7 +187,7 @@ python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
 - `scripts/pptx_render.py`：LibreOffice headless 渲染 PDF + 逐页 PNG。
 - `scripts/deck_check.py`：九项机器门禁（结构/页数/备注/溢出/图片/证据/模板/渲染/字体）。
 - `scripts/build_result.py`：交付组装与 `result.json`/证据映射生成。
-- `scripts/selfcheck.py`：内置回归题集（13 用例），修改脚本后先复跑。
+- `scripts/selfcheck.py`：内置回归题集（15 用例），修改脚本后先复跑。
 - `references/`：主线提取、证据规则、版面规则、备注规则、异常细目、result 契约、增益设计与创新证据（evaluation_design.md）。
 - `assets/`：page_plan / evidence_map / result 三个 JSON Schema。
 - `examples/minimal_example.md`：最小调用示例（示意输出已标明为示例）。
