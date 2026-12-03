@@ -133,7 +133,7 @@ python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
 
 | 情况 | 处置 |
 |---|---|
-| PDF 加密/无文字层 | 用环境 OCR 工具逐页识别后重跑提取；相关页 `uncertainty` 标 `ocr-low-confidence`；`status` 至少 `partial` |
+| PDF 加密/无文字层 | 脚本自动先 poppler 后 PyMuPDF 空密码两阶段尝试；仍失败则用环境 OCR 工具逐页识别后重跑提取；相关页 `uncertainty` 标 `ocr-low-confidence`；`status` 至少 `partial` |
 | 公式/表格为图片 | 引用其编号与题注，正文要点不写无法核验的数值；列入 `uncertainty` |
 | 内嵌位图为空（纯矢量图论文） | 首选：Pillow 可用时按目视比例从 `pages/` 整页预览裁剪目标图区域（如 `Image.open(p).crop((左,上,右,下))`，坐标按预览像素估计），图注注明"自第 N 页整页预览裁剪"；否则直接用整页预览挂图（图注注明"整页截图，论文第 N 页 Figure X 所在页"），或引用题注不挂图 |
 | 图片无法提取 | 不挂图，保留证据文字定位，`uncertainty` 说明 |
@@ -152,7 +152,7 @@ python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
 - `scripts/pptx_render.py`：LibreOffice headless 渲染 PDF + 逐页 PNG。
 - `scripts/deck_check.py`：九项机器门禁（结构/页数/备注/溢出/图片/证据/模板/渲染/字体）。
 - `scripts/build_result.py`：交付组装与 `result.json`/证据映射生成。
-- `scripts/selfcheck.py`：内置回归题集（9 用例），修改脚本后先复跑。
+- `scripts/selfcheck.py`：内置回归题集（13 用例），修改脚本后先复跑。
 - `references/`：主线提取、证据规则、版面规则、备注规则、异常细目、result 契约、增益设计与创新证据（evaluation_design.md）。
 - `assets/`：page_plan / evidence_map / result 三个 JSON Schema。
 - `examples/minimal_example.md`：最小调用示例（示意输出已标明为示例）。
