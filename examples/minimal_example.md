@@ -68,5 +68,5 @@ python3 $SK/scripts/build_result.py --case /input/case.json \
 
 ```bash
 python3 /skills/weekly-skill/scripts/selfcheck.py
-# → selfcheck: 15/15 expectations met
+# → selfcheck: 18/18 expectations met
 ```
