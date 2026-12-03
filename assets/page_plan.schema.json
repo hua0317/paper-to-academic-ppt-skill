@@ -8,8 +8,7 @@
     "mode": {"enum": ["new", "edit"]},
     "number_exemptions": {
       "type": "array",
-      "description": "数值保真门禁的显式豁免（换算值/图内整数值），"
-                     "必须写明理由，记入 check_report 供审计",
+      "description": "数值保真门禁的显式豁免（换算值/图内整数值），必须写明理由，记入 check_report 供审计",
       "items": {"type": "object",
                 "required": ["value", "reason"],
                 "properties": {"value": {"type": "string"},
