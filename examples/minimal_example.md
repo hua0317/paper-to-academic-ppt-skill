@@ -37,6 +37,7 @@ python3 $SK/scripts/deck_check.py --deck /app/output/deck.pptx \
     --fulltext /app/work/extract/fulltext.md \
     --brief /app/work/brief.json --template /input/template.pptx \
     --render-report /app/work/render_report.json \
+    --meta /app/work/extract/meta.json \
     --out /app/work/check_report.json
 #    → PASS: 6 slides, 0 errors, 0 warnings
 # 5. 组装
@@ -57,9 +58,9 @@ python3 $SK/scripts/build_result.py --case /input/case.json \
   提取位图 `images/p03-001.png`（Figure 1 架构图），全部页含备注。
 - `evidence_map.md` 片段：
 
-| 页 | 主张 | 挂图 | 证据定位 |
-|---|---|---|---|
-| S04 | 结果：WMT14 英德 28.4 BLEU | — | table Table 2 p.8 |
+| 页 | 主张 | 挂图 | 证据定位 | 原文摘录 |
+|---|---|---|---|---|
+| S04 | 结果：WMT14 英德 28.4 BLEU | — | table Table 2 p.8 | Table 2: The Transformer achieves… |
 
 - `result.json` 片段：`{"case_id": "demo-01", "status": "success",
   "result": {"presentation": "deck.pptx", "check_pass": true, ...}}`
@@ -68,5 +69,5 @@ python3 $SK/scripts/build_result.py --case /input/case.json \
 
 ```bash
 python3 /skills/weekly-skill/scripts/selfcheck.py
-# → selfcheck: 18/18 expectations met
+# → selfcheck: 20/20 expectations met
 ```
