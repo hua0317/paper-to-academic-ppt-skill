@@ -1,1 +1,2 @@
 https://github.com/hua0317/paper-to-academic-ppt-skill
+SKILL.md
