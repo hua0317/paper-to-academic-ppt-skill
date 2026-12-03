@@ -143,7 +143,7 @@ python3 <SKILL_DIR>/scripts/deck_check.py --deck /app/output/deck.pptx \
     --out /app/work/check_report.json
 ```
 
-门禁项：包结构与关系闭合、页数上限、备注存在且不与页面重复、文本溢出估计（>110% 报错）、图片完整性、**证据闭合**（引用的图表编号必须存在于论文题注、quote 必须能在原文检索到）、模板母版逐字节未动、渲染 PDF 页数与 deck 一致、显式字体本机可查。
+门禁项：包结构与关系闭合、页数上限、备注存在且不与页面重复、**数值保真**（页面上带小数或 ≥4 位的数值必须能在论文全文中检索到，含千分位与 .0 等价写法；找不到即报错——直接封堵"数值与单位在搬运中被改写"）、文本溢出估计（>110% 报错）、图片完整性、**证据闭合**（引用的图表编号必须存在于论文题注、quote 必须能在原文检索到、页码不超论文总页数）、模板母版逐字节未动、渲染 PDF 页数与 deck 一致、显式字体本机可查。
 
 - 逐条修复 `errors` 后**重建并复跑**；只剩 `warnings` 时逐条判断是否可解释，可解释项写入 `result.json` 的 `uncertainty`，禁止默默略过。
 - 渲染器不可用（退出码 3）时：结构与证据核验照常，在 `uncertainty` 如实记录"未经真实渲染核验"，`status` 至多 `partial`——不得伪造预览。
@@ -185,9 +185,9 @@ python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
 - `scripts/pdf_extract.py`：论文文本/题注/位图/页面预览提取（poppler 优先，PyMuPDF 回退）。
 - `scripts/pptx_build.py`：纯标准库 PPTX 构建/编辑器（new/edit 两模式，模板保真，备注分离）。
 - `scripts/pptx_render.py`：LibreOffice headless 渲染 PDF + 逐页 PNG。
-- `scripts/deck_check.py`：九项机器门禁（结构/页数/备注/溢出/图片/证据/模板/渲染/字体）。
+- `scripts/deck_check.py`：十项机器门禁（结构/页数/备注/数值/溢出/图片/证据/模板/渲染/字体）。
 - `scripts/build_result.py`：交付组装与 `result.json`/证据映射生成。
-- `scripts/selfcheck.py`：内置回归题集（15 用例），修改脚本后先复跑。
+- `scripts/selfcheck.py`：内置回归题集（18 用例），修改脚本后先复跑。
 - `references/`：主线提取、证据规则、版面规则、备注规则、异常细目、result 契约、增益设计与创新证据（evaluation_design.md）。
 - `assets/`：page_plan / evidence_map / result 三个 JSON Schema。
 - `examples/minimal_example.md`：最小调用示例（示意输出已标明为示例）。
