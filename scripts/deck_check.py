@@ -5,11 +5,15 @@
 核验项（errors 阻断交付，warnings 记入 result.json 的 uncertainty）：
   structure   包结构：必需部件、全部 rels 目标可解析、内容类型覆盖、XML 可解析
   slide_limit 页数不超过 brief.json 的 slide_limit
-  notes       每页有备注、备注不复制页面正文（相似度 < 0.9）、备注长度 ≥ 20 字
+  notes       每页有备注、备注不复制页面正文（相似度 < 0.9）、备注长度 ≥ 20 字、
+              备注含过渡/强调/防问答提示（警告级）
+  numbers     页面上的"像论文数值"的数（带小数或 ≥4 位整数）必须能在论文
+              全文中找到（含千分位/.0 等价写法）；找不到即报错
   overflow    文本溢出估计：按版式继承的占位符框与字号估算行高，>110% 报错
   images      每个 <p:pic> 的 blip 关系可解析、媒体部件存在且签名有效
   evidence    page_plan 中每条 figure/table 证据引用必须在 captions.json 中存在；
-              附带 quote 必须能在 fulltext.md 中检索到（归一化后）
+              附带 quote 必须能在 fulltext.md 中检索到（归一化后）；
+              页码不超出 PDF 总页数（警告级，需 --meta）
   template    母版/版式/主题部件与模板逐字节一致（未被覆盖）
   render      渲染 PDF 页数 == deck 页数（提供 --render-report 时）
   fonts       deck 显式字体在 fc-list 中可找到（fc-list 缺失则跳过）
@@ -55,6 +59,65 @@ def norm_label(s):
 def squash(s):
     """去除全部空白后的文本（跨行 quote 比对用）。"""
     return re.sub(r"\s+", "", normalize(s))
+
+
+_NUM_TOKEN_RE = re.compile(r"\d[\d,]*\.?\d*")
+
+
+def strip_locator_contexts(text):
+    """剔除页码定位、日期、arXiv 号、时长等非论文数值的上下文，
+    避免数值保真核验误报。"""
+    t = re.sub(r"\d{4}-\d{1,2}-\d{1,2}", " ", text)          # ISO 日期
+    t = re.sub(r"(?i)arxiv\s*[:：]?\s*\d{4}\.\d{4,5}", " ", t)
+    t = re.sub(r"第\s*\d+\s*(页|节|章|部分)", " ", t)          # 中文定位
+    t = re.sub(r"(?i)\bp\.\s*\d+", " ", t)
+    t = re.sub(r"(?i)\bpage\s+\d+", " ", t)
+    t = re.sub(r"(?i)\bsection\s+\d[\d.]*", " ", t)
+    t = re.sub(r"\d+\s*(分钟|秒|小时|天)", " ", t)             # 讲述时长
+    return t
+
+
+def numeric_tokens(text):
+    """页面上"像论文数值"的候选：带小数点或 4 位以上整数。
+
+    小整数（h=8、3 个模块）在论文中几乎必然以其他形式出现，误报率高、
+    漏报率低，故不纳入；带小数或千分位/大整数通常是实验值。
+    """
+    out = []
+    for m in _NUM_TOKEN_RE.finditer(strip_locator_contexts(text)):
+        raw = m.group(0).rstrip(".")
+        digits = raw.replace(",", "")
+        if not re.fullmatch(r"\d+(\.\d+)?", digits):
+            continue
+        if "." in digits or len(digits) >= 4:
+            out.append(raw)
+    return out
+
+
+def num_variants(raw):
+    """数值的等价写法集合：千分位、尾随 .0。"""
+    d = raw.replace(",", "")
+    v = {d}
+    if d.endswith(".0"):
+        v.add(d[:-2])
+    elif re.fullmatch(r"\d+", d):
+        v.add(d + ".0")
+    return v
+
+
+def build_ft_number_set(fulltext_raw):
+    """论文全文中的数值集合（含等价写法）。"""
+    s = set()
+    for m in _NUM_TOKEN_RE.finditer(fulltext_raw):
+        d = m.group(0).replace(",", "").rstrip(".")
+        if not re.fullmatch(r"\d+(\.\d+)?", d):
+            continue
+        s.add(d)
+        if d.endswith(".0"):
+            s.add(d[:-2])
+        elif re.fullmatch(r"\d+", d):
+            s.add(d + ".0")
+    return s
 
 
 def char_width_em(ch):
@@ -318,6 +381,38 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
                         "主线可能不完整" % (n_slides, limit))
 
     # ---- notes / overflow / images ----------------------------------
+    # 页级计划（数值豁免与后续 evidence 门共用，提前加载）
+    plan = {}
+    if plan_path and os.path.isfile(plan_path):
+        with open(plan_path, encoding="utf-8") as f:
+            plan = json.load(f)
+    # 论文全文数值集合（数值保真核验用；fulltext 原始文本，未 normalize）
+    fulltext_raw = ""
+    if fulltext_path and os.path.isfile(fulltext_path):
+        try:
+            with open(fulltext_path, encoding="utf-8") as f:
+                fulltext_raw = f.read()
+        except OSError:
+            fulltext_raw = ""
+    ft_nums = build_ft_number_set(fulltext_raw) if fulltext_raw else set()
+    # 数值豁免：page_plan 中 number_exemptions=[{"value","reason"}]，
+    # 用于表格为整图等"数值真实但全文检索不到"的场景（可审计）
+    exemptions = {}
+    for ex in (plan.get("number_exemptions") or []) if plan else []:
+        if isinstance(ex, dict) and ex.get("value"):
+            exemptions[str(ex["value"]).replace(",", "")] = \
+                ex.get("reason") or "未说明"
+    # 模板原样继承的页面（字节一致）不是本稿生成内容，豁免数值保真门
+    inherited = set()
+    if template_path and os.path.isfile(template_path):
+        try:
+            with zipfile.ZipFile(template_path, "r") as z:
+                for n in z.namelist():
+                    if re.fullmatch(r"ppt/slides/slide\d+\.xml", n) and \
+                            n in deck.parts and deck.parts[n] == z.read(n):
+                        inherited.add(n)
+        except (zipfile.BadZipFile, OSError):
+            pass
     for i, sp in enumerate(slides, 1):
         if sp not in deck.parts:
             errors.append("structure: sldIdLst 指向缺失部件 %s" % sp)
@@ -330,9 +425,28 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
         groups = slide_texts(root)
         body_text = " ".join(t for k, t in groups
                              if k in ("body", "textbox", "obj"))
+        # ---- numbers: 数值保真（题面失败模式"数值在搬运中被改写"）----
+        # 仅检本稿生成/改写的页面；模板原样继承页不参与
+        if ft_nums and sp not in inherited:
+            plain_text = " ".join(t for _k, t in groups)
+            for tok in numeric_tokens(plain_text):
+                if num_variants(tok) & ft_nums:
+                    continue
+                if any(v in exemptions
+                       for v in num_variants(tok)):
+                    continue        # page_plan 显式豁免（可审计）
+                errors.append(
+                    "numbers: 第 %d 页数值 %s 在论文全文中不存在"
+                    "（改写/杜撰风险；如为换算值请在该页 evidence "
+                    "quote 中给出原值并在备注说明换算；确属图表整图"
+                    "数值可加 number_exemptions 豁免）" % (i, tok))
         notes = notes_text_of(deck, sp)
         if notes is None:
-            errors.append("notes: 第 %d 页无备注页" % i)
+            if sp in inherited:
+                warnings.append("notes: 第 %d 页为模板原样继承页，无备注页"
+                                "（如属汇报内容页请补写）" % i)
+            else:
+                errors.append("notes: 第 %d 页无备注页" % i)
         else:
             plain = re.sub(r"\s+", "", notes)
             if len(plain) < 20:
@@ -345,6 +459,14 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
                 if sim > 0.9 and len(nt) > 30:
                     warnings.append("notes: 第 %d 页备注与页面文字重复度 "
                                     "%.2f，起不到讲解提示作用" % (i, sim))
+            # 备注功能性：过渡/强调/被问到 三类提示词至少命中一类
+            # （仅检本稿生成页；模板继承页备注非本 Skill 产物）
+            if nt and sp not in inherited and not any(
+                    k in notes for k in
+                    ("过渡", "强调", "被问", "引出", "收束",
+                     "补充", "翻到", "第", "问", "引")):
+                warnings.append("notes: 第 %d 页备注未见过渡/强调/防问答"
+                                "提示词，讲解提示作用存疑" % i)
         # overflow
         boxes, (scx, scy) = ph_boxes(deck, sp, errors, warnings)
         font_pt = layout_font_pt(deck, sp)
@@ -416,10 +538,7 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
                                     "签名，渲染可能失败" % (i, tgt))
 
     # ---- evidence ----------------------------------------------------
-    plan = {}
-    if plan_path and os.path.isfile(plan_path):
-        with open(plan_path, encoding="utf-8") as f:
-            plan = json.load(f)
+    # （plan 已在前面加载，供数值豁免与证据闭合共用）
     caps = []
     if captions_path and os.path.isfile(captions_path):
         with open(captions_path, encoding="utf-8") as f:
