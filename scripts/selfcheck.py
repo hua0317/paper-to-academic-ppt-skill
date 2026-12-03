@@ -547,6 +547,50 @@ def main():
         ok13 = (rc13 == 0
                 and not any("XML" in e for e in rep13["errors"]))
         results.append(("pass-7: 控制字符被剔除，XML 合法", ok13))
+
+        # pass-8: body2 在单正文版式并入正文末尾、bullets 为空时 body2
+        # 单独成文——均不得丢内容
+        m_plan = {"case_id": "selfcheck-01", "mode": "new",
+                  "slides": [
+                      {"id": "M1", "layout": "content", "title": "合并测试",
+                       "bullets": [{"text": "第一栏要点甲", "level": 0}],
+                       "body2": [{"text": "第二栏要点乙", "level": 0}],
+                       "notes": "验证单正文版式下 body2 并入正文末尾的"
+                                "回归用例说明。",
+                       "evidence": [{"type": "section", "ref": "S1",
+                                     "page": 1}]},
+                      {"id": "M2", "layout": "content", "title": "仅body2",
+                       "body2": [{"text": "只有第二栏内容丙", "level": 0}],
+                       "notes": "验证 bullets 为空时 body2 单独成文的"
+                                "回归用例说明。",
+                       "evidence": [{"type": "section", "ref": "S1",
+                                     "page": 1}]}]}
+        mp = os.path.join(tmp, "m_plan.json")
+        write_json(mp, m_plan)
+        mdeck = os.path.join(tmp, "m.pptx")
+        pptx_build.build(m_plan, tpl, None, mdeck, None)
+        with zipfile.ZipFile(mdeck) as z:
+            allxml = "".join(
+                z.read(n).decode("utf-8", "replace")
+                for n in z.namelist()
+                if n.startswith("ppt/slides/slide"))
+        ok14 = ("第二栏要点乙" in allxml and "只有第二栏内容丙" in allxml)
+        results.append(("pass-8: body2 并入/独立均不丢内容", ok14))
+
+        # det-7: 证据页码超出 PDF 总页数必须被检出
+        meta_p = os.path.join(tmp, "meta.json")
+        write_json(meta_p, {"pages": 15})
+        pg_plan = base_plan(img)
+        pg_plan["slides"][1]["evidence"] = [
+            {"type": "section", "ref": "Section 9", "page": 99}]
+        pgp = os.path.join(tmp, "pg_plan.json")
+        write_json(pgp, pg_plan)
+        rc15, rep15 = deck_check.check(deck, pgp, caps_path, fulltext,
+                                       brief, None, None, None,
+                                       meta_path=meta_p)
+        ok15 = (rc15 == 0 and any("超出 PDF" in w
+                                  for w in rep15["warnings"]))
+        results.append(("det-7: 证据页码越界被检出", ok15))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
