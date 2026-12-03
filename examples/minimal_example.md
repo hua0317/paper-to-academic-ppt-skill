@@ -20,7 +20,7 @@ SK=/skills/weekly-skill
 # 1. 提取
 python3 $SK/scripts/pdf_extract.py /input/attention.pdf \
     --out /app/work/extract --output /app/output --case /input/case.json
-#    → OK: pages=15 text_layer=True captions=9 images=0 previews=12
+#    → OK: pages=15 text_layer=True captions=9 images=6 previews=12
 # 2. Agent 据 fulltext.md + captions.json 编写 page_plan.json（见同目录
 #    example_page_plan.json，为示例片段）
 # 3. 构建
@@ -53,8 +53,8 @@ python3 $SK/scripts/build_result.py --case /input/case.json \
 
 ## 示意输出（示例，非正式结果）
 
-- `deck.pptx`：6 页（标题/问题/方法/结果/结论与限制/致谢），第 4 页挂
-  Figure 1 整页预览，全部页含备注。
+- `deck.pptx`：6 页（标题/问题/方法/结果/结论与限制/致谢），第 3 页挂
+  提取位图 `images/p03-001.png`（Figure 1 架构图），全部页含备注。
 - `evidence_map.md` 片段：
 
 | 页 | 主张 | 挂图 | 证据定位 |
@@ -68,5 +68,5 @@ python3 $SK/scripts/build_result.py --case /input/case.json \
 
 ```bash
 python3 /skills/weekly-skill/scripts/selfcheck.py
-# → selfcheck: 9/9 expectations met
+# → selfcheck: 13/13 expectations met
 ```
