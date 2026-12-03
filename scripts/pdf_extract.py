@@ -224,12 +224,14 @@ def poppler_extract(pdf, outdir, max_pages, warnings):
         page_counts = {}
         for i, fname in enumerate(made):
             page = pages_of[i][0] if i < len(pages_of) else 0
+            itype = pages_of[i][1] if i < len(pages_of) else "image"
             page_counts[page] = page_counts.get(page, 0) + 1
             new = "p%02d-%03d.png" % (page, page_counts[page])
             os.replace(os.path.join(imgdir, fname),
                        os.path.join(imgdir, new))
             sz = png_size(os.path.join(imgdir, new))
             images.append({"file": "images/" + new, "page": page,
+                           "type": itype,
                            "width": sz[0] if sz else None,
                            "height": sz[1] if sz else None})
     else:
