@@ -171,19 +171,23 @@ def poppler_extract(pdf, outdir, max_pages, warnings):
     meta = {"backend": "poppler"}
     rc, out, err = run([which("pdfinfo"), pdf])
     info = out.decode("utf-8", "replace")
+    err_s = err.decode("utf-8", "replace")
     m = re.search(r"^Pages:\s*(\d+)", info, re.M)
     meta["pages"] = int(m.group(1)) if m else 0
     meta["encrypted"] = ("Encrypted: yes" in info
                          and "print:yes" not in info.replace(" ", ""))
+    if "password" in err_s.lower() or "encrypted" in err_s.lower():
+        meta["encrypted"] = True
     if rc != 0:
-        warnings.append("pdfinfo 失败：%s" % err.decode("utf-8",
-                                                     "replace")[:200])
+        warnings.append("pdfinfo 失败：%s" % err_s[:200])
     # 文本层
     rc, out, err = run([which("pdftotext"), "-layout", pdf, "-"])
     text = out.decode("utf-8", "replace") if rc == 0 else ""
     if rc != 0:
-        warnings.append("pdftotext 失败（加密/损坏？）：%s"
-                        % err.decode("utf-8", "replace")[:200])
+        err_s = err.decode("utf-8", "replace")
+        if "password" in err_s.lower() or "encrypted" in err_s.lower():
+            meta["encrypted"] = True
+        warnings.append("pdftotext 失败（加密/损坏？）：%s" % err_s[:200])
     page_texts = [(i + 1, t) for i, t in enumerate(text.split("\f"))]
     page_texts = [(p, t) for p, t in page_texts if t.strip()]
     meta["has_text_layer"] = bool(page_texts)
@@ -198,6 +202,7 @@ def poppler_extract(pdf, outdir, max_pages, warnings):
         listing = out.decode("utf-8", "replace") if rc == 0 else ""
         pages_of = parse_pdfimages_list(listing)
         imgdir = os.path.join(outdir, "images")
+        shutil.rmtree(imgdir, ignore_errors=True)  # 幂等重跑：清陈旧位图
         os.makedirs(imgdir, exist_ok=True)
         # pdfimages 的输出路径在部分平台不能含非 ASCII 字符：
         # 先抽到临时目录（ASCII 安全），再移动到目标目录
@@ -233,6 +238,7 @@ def poppler_extract(pdf, outdir, max_pages, warnings):
     previews = []
     if which("pdftoppm") and meta["pages"]:
         pdir = os.path.join(outdir, "pages")
+        shutil.rmtree(pdir, ignore_errors=True)  # 幂等重跑：清陈旧预览
         os.makedirs(pdir, exist_ok=True)
         limit = max(1, min(meta["pages"], max_pages))
         rc, _o, err = run([which("pdftoppm"), "-png", "-r", "150",
@@ -253,12 +259,21 @@ def pymupdf_extract(pdf, outdir, max_pages, warnings):
     meta = {"backend": "pymupdf"}
     doc = fitz.open(pdf)
     meta["pages"] = doc.page_count
-    meta["encrypted"] = doc.needs_pass
+    meta["encrypted"] = bool(doc.needs_pass)
     if doc.needs_pass:
-        doc.authenticate("")
+        if not doc.authenticate(""):
+            warnings.append("PDF 需要密码（空密码认证失败），无法提取内容")
+            meta["has_text_layer"] = False
+            doc.close()
+            return meta, [], [], []
     page_texts = []
     for i in range(doc.page_count):
-        t = doc[i].get_text("text")
+        try:
+            t = doc[i].get_text("text")
+        except Exception as exc:
+            warnings.append("第 %d 页文本提取失败：%s"
+                            % (i + 1, str(exc)[:120]))
+            continue
         if t.strip():
             page_texts.append((i + 1, t))
     meta["has_text_layer"] = bool(page_texts)
@@ -268,6 +283,7 @@ def pymupdf_extract(pdf, outdir, max_pages, warnings):
         f.write(full)
     images = []
     imgdir = os.path.join(outdir, "images")
+    shutil.rmtree(imgdir, ignore_errors=True)  # 幂等重跑：清陈旧位图
     os.makedirs(imgdir, exist_ok=True)
     counts = {}
     for i in range(doc.page_count):
@@ -286,6 +302,7 @@ def pymupdf_extract(pdf, outdir, max_pages, warnings):
                                 % (i + 1, xref, exc))
     previews = []
     pdir = os.path.join(outdir, "pages")
+    shutil.rmtree(pdir, ignore_errors=True)  # 幂等重跑：清陈旧预览
     os.makedirs(pdir, exist_ok=True)
     for i in range(min(doc.page_count, max_pages)):
         pix = doc[i].get_pixmap(dpi=150)
@@ -316,6 +333,23 @@ def main(argv=None):
     if which("pdftotext"):
         meta, page_texts, images, previews = poppler_extract(
             args.pdf, args.out, args.max_pages, warnings)
+        # poppler 拿不到文字层（加密/扫描/损坏）时，PyMuPDF 二次尝试：
+        # 它能处理部分仅 owner-password 加密的文件
+        if not meta.get("has_text_layer"):
+            try:
+                import fitz  # noqa: F401
+                warnings.append("poppler 未获得文字层，尝试 PyMuPDF 回退")
+                meta2, page_texts2, images2, previews2 = pymupdf_extract(
+                    args.pdf, args.out, args.max_pages, warnings)
+                if page_texts2 or previews2:
+                    meta, page_texts = meta2, page_texts2
+                    images = images or images2
+                    previews = previews or previews2
+                    meta["fallback"] = "pymupdf"
+            except ImportError:
+                pass
+            except Exception as exc:
+                warnings.append("PyMuPDF 回退失败：%s" % str(exc)[:200])
     else:
         try:
             import fitz  # noqa: F401
