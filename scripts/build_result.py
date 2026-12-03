@@ -231,6 +231,43 @@ def main(argv=None):
         sources = [m.get("path", str(m)) if isinstance(m, dict) else str(m)
                    for m in case["materials"]]
 
+    # 版本记录（题面输出要求"渲染与版本记录：源文件、导出件、字体/模板
+    # 和修改记录"）：源文件指纹、模板与起始 deck、字体清单、工具链
+    def sha10(path):
+        try:
+            import hashlib
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for blk in iter(lambda: f.read(65536), b""):
+                    h.update(blk)
+            return h.hexdigest()[:10]
+        except OSError:
+            return None
+
+    src_files = brief.get("source_files") or case.get("materials") or []
+    fingerprints = []
+    for s in src_files:
+        p = s.get("path") if isinstance(s, dict) else str(s)
+        if p and os.path.isfile(p):
+            fingerprints.append({"file": os.path.basename(p),
+                                 "sha256_10": sha10(p),
+                                 "bytes": os.path.getsize(p)})
+    python_v = "%d.%d.%d" % sys.version_info[:3]
+    version_record = {
+        "toolchain": {"python": python_v,
+                      "skill": "paper-to-academic-ppt",
+                      "scripts": ["pdf_extract.py", "pptx_build.py",
+                                  "pptx_render.py", "deck_check.py",
+                                  "build_result.py"]},
+        "template": brief.get("template"),
+        "start_deck": brief.get("start_deck"),
+        "renderer": rreport.get("renderer"),
+        "fonts_used": (check or {}).get("fonts_used") or [],
+        "fonts_missing_local": (check or {}).get("fonts_missing_local")
+        or [],
+        "source_fingerprints": fingerprints,
+    }
+
     result = {
         "case_id": case_id,
         "status": status,
@@ -251,6 +288,7 @@ def main(argv=None):
         "sources": sources,
         "uncertainty": uncertainty,
         "change_records": change_records,
+        "version_record": version_record,
     }
     # output_contract 字段对齐：先按字段名关键词映射到已产出的工件
     # 自动填充（并留痕），映射不上的置 null 并列入 uncertainty，
