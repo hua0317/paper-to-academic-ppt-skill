@@ -22,6 +22,47 @@ import sys
 
 STATUS_VALUES = ("success", "partial", "failed", "undetermined", "refused")
 
+FIELD_HINTS = [
+    (("present", "slide", "deck", "ppt", "演示", "幻灯"), "deck"),
+    (("evidence", "map", "映射", "溯源", "source"), "evidence"),
+    (("render", "pdf", "preview", "预览", "导出"), "render"),
+    (("note", "speaker", "讲稿", "备注", "script"), "notes"),
+    (("gold", "金标准", "standard"), "gold"),
+    (("plan", "outline", "大纲"), "plan"),
+    (("check", "report", "核验", "verify"), "check"),
+]
+
+
+def autofill_contract_fields(field_keys, deck_ok, render_pdf):
+    """把 contract 字段名映射到已产出工件。
+
+    返回 (filled, missing)：filled={字段: 值}（仅含能映射且工件存在的），
+    missing=[无法映射或工件缺失的字段]。纯函数，供 selfcheck 回归。
+    """
+    values = {
+        "deck": "deck.pptx" if deck_ok else None,
+        "evidence": ["evidence_map.json", "evidence_map.md"],
+        "render": ("render/" + render_pdf) if render_pdf else None,
+        "notes": ("deck.pptx 每页备注页（演讲者备注）"
+                  if deck_ok else None),
+        "gold": "evidence_map.md",
+        "plan": "page_plan.json",
+        "check": "check_report.json",
+    }
+    filled, missing = {}, []
+    for k in field_keys:
+        kl = k.lower()
+        hit_kind = None
+        for keys, kind in FIELD_HINTS:
+            if any(kw in kl for kw in keys):
+                hit_kind = kind
+                break
+        if hit_kind and values.get(hit_kind) is not None:
+            filled[k] = values[hit_kind]
+        else:
+            missing.append(k)
+    return filled, missing
+
 
 def load_json(path, default=None):
     if path and os.path.isfile(path):
@@ -55,16 +96,19 @@ def build_evidence_map(plan, brief):
 
 def evidence_map_md(em):
     lines = ["# 页级证据映射", "",
-             "| 页 | 主张 | 挂图 | 证据定位（类型/引用/页码） |", "",
-             "|---|---|---|---|"]
+             "| 页 | 主张 | 挂图 | 证据定位（类型/引用/页码） | 原文摘录 |",
+             "", "|---|---|---|---|---|"]
     for p in em["pages"]:
         evs = "; ".join(
             "%s %s p.%s" % (e.get("type", "?"), e.get("ref", "?"),
                             e.get("page", "?"))
             for e in p["evidence"]) or "—"
-        lines.append("| %s | %s | %s | %s |" % (
-            p["slide_id"], (p["claim"] or "")[:40],
-            ", ".join(p["figures"]) or "—", evs))
+        quotes = "；".join((e.get("quote") or "")[:60]
+                           for e in p["evidence"] if e.get("quote")) or "—"
+        cells = [(p["slide_id"] or ""), (p["claim"] or "")[:40],
+                 ", ".join(p["figures"]) or "—", evs, quotes]
+        cells = [c.replace("|", "\\|").replace("\n", " ") for c in cells]
+        lines.append("| %s | %s | %s | %s | %s |" % tuple(cells))
     lines += ["", "> 本表由 build_result.py 依据 page_plan.json 自动生成；",
               "> 引用准确性由 deck_check.py 对照 captions.json/fulltext.md "
               "机器核验。"]
@@ -218,42 +262,20 @@ def main(argv=None):
         field_keys = [k for k in fields if isinstance(k, str)]
     render_pdf = os.path.basename(rreport["pdf"]) if rreport.get("pdf") \
         else None
-    field_hints = [
-        (("present", "slide", "deck", "ppt", "演示", "幻灯"),
-         "deck.pptx" if deck_ok else None),
-        (("evidence", "map", "映射", "溯源", "source"),
-         ["evidence_map.json", "evidence_map.md"]),
-        (("render", "pdf", "preview", "预览", "导出"),
-         ("render/" + render_pdf) if render_pdf else None),
-        (("note", "speaker", "讲稿", "备注", "script"),
-         "deck.pptx 每页备注页（演讲者备注）" if deck_ok else None),
-        (("gold", "金标准", "standard"), "evidence_map.md"),
-        (("plan", "outline", "大纲"), "page_plan.json"),
-        (("check", "report", "核验", "verify"), "check_report.json"),
-    ]
-    autofilled = []
-    for k in field_keys:
-        if k in result:
-            continue
-        kl = k.lower()
-        value, hit = None, False
-        for keys, val in field_hints:
-            if any(kw in kl for kw in keys):
-                value, hit = val, True
-                break
-        if hit and value is not None:
-            result[k] = value
-            autofilled.append(k)
-        else:
+    todo = [k for k in field_keys if k not in result]
+    filled, missing = autofill_contract_fields(todo, deck_ok, render_pdf)
+    result.update(filled)
+    for k in todo:
+        if k in missing:
             result[k] = None
             uncertainty.append(
                 "output_contract 字段 %s 无法由脚本自动填写，"
                 "需 Agent 按任务要求补充" % k)
-    if autofilled:
+    if filled:
         change_records.append({
             "step": "contract",
             "detail": "output_contract 字段按工件自动填充：%s"
-                      % ", ".join(autofilled)})
+                      % ", ".join(sorted(filled))})
     result.update(extra)
     result["uncertainty"] = uncertainty
 
