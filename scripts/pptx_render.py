@@ -75,6 +75,33 @@ def renderer_from_resources(warnings):
     return None
 
 
+def _common_install_paths():
+    """各平台 LibreOffice 常见安装位置（PATH 未命中时逐个探测）。"""
+    cands = []
+    if os.name == "nt":
+        pf = [os.environ.get("ProgramFiles"),
+              os.environ.get("ProgramFiles(x86)"),
+              os.environ.get("LocalAppData", "").rsplit(os.sep, 1)[0]
+              if os.environ.get("LocalAppData") else None]
+        for base in [p for p in pf if p]:
+            cands.append(os.path.join(
+                base, "LibreOffice", "program", "soffice.exe"))
+            cands.append(os.path.join(
+                base, "LibreOffice 24", "program", "soffice.exe"))
+            cands.append(os.path.join(
+                base, "LibreOffice 7.6", "program", "soffice.exe"))
+        cands.append(os.path.join(
+            os.environ.get("LOCALAPPDATA", ""),
+            "Programs", "LibreOffice", "program", "soffice.exe"))
+    else:
+        for d in ("/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"):
+            cands.append(os.path.join(d, "soffice"))
+            cands.append(os.path.join(d, "libreoffice"))
+        cands.append("/opt/libreoffice/program/soffice")
+        cands.append("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+    return [c for c in cands if c and os.path.isfile(c)]
+
+
 def find_renderer(warnings=None):
     warnings = warnings if warnings is not None else []
     cand = os.environ.get("OFFICE_RENDERER")
@@ -82,11 +109,19 @@ def find_renderer(warnings=None):
         return cand
     if cand and which(cand):
         return which(cand)
-    for name in ("soffice", "libreoffice"):
+    for name in ("soffice", "soffice.exe", "libreoffice", "unoconv"):
         p = which(name)
         if p:
             return p
-    return renderer_from_resources(warnings)
+    for p in _common_install_paths():
+        return p                      # PATH 未命中但已安装
+    r = renderer_from_resources(warnings)
+    if r:
+        return r
+    if os.name == "nt":
+        warnings.append("Windows 下可让 Agent 设置 "
+                        "OFFICE_RENDERER=<soffice.exe 完整路径> 后重跑本脚本")
+    return None
 
 
 def pdf_pages(pdf_path):
@@ -135,14 +170,20 @@ def main(argv=None):
     # LibreOffice 转换（独立 profile 放系统临时目录，避免污染交付目录）
     import tempfile
     env = dict(os.environ)
-    profile = os.path.join(tempfile.mkdtemp(prefix="lo_profile_"))
-    rc, out, err = run([
-        renderer, "--headless", "--norestore",
-        "-env:UserInstallation=file://%s" % profile.replace(os.sep, "/"),
-        "--convert-to", "pdf", "--outdir", args.outdir, args.deck],
-        timeout=300, env=env)
     pdf_name = os.path.splitext(os.path.basename(args.deck))[0] + ".pdf"
     pdf_path = os.path.join(args.outdir, pdf_name)
+    if os.path.basename(renderer).lower().startswith("unoconv"):
+        # unoconv 语法不同：-f pdf -o <outdir>
+        rc, out, err = run([renderer, "-f", "pdf", "-o",
+                            args.outdir, args.deck],
+                           timeout=300, env=env)
+    else:
+        profile = os.path.join(tempfile.mkdtemp(prefix="lo_profile_"))
+        rc, out, err = run([
+            renderer, "--headless", "--norestore",
+            "-env:UserInstallation=file://%s" % profile.replace(os.sep, "/"),
+            "--convert-to", "pdf", "--outdir", args.outdir, args.deck],
+            timeout=300, env=env)
     if rc != 0 or not os.path.isfile(pdf_path):
         report["warnings"].append(
             "渲染失败 rc=%s: %s" % (rc, err.decode("utf-8",
