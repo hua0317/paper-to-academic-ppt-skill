@@ -7,7 +7,7 @@
 
 | 异常 | 识别信号 | 处置 | status |
 |---|---|---|---|
-| PDF 加密 | pdfinfo `Encrypted: yes`；pdftotext 无输出 | 尝试空密码（PyMuPDF `authenticate("")`）；失败则 OCR 路径；仍失败记录无法读取原因 | partial/failed |
+| PDF 加密 | pdfinfo `Encrypted: yes`；pdftotext 报 Incorrect password | pdf_extract 自动两阶段：poppler 失败后 PyMuPDF 空密码回退（`authenticate("")`）；仍失败则 OCR 路径；最终失败记录无法读取原因且 meta.encrypted=true | partial/failed |
 | 扫描件无文字层 | meta.json `has_text_layer=false` | 环境 OCR 工具识别 `pages/` 预览后再提取；题注清单靠 OCR 文本重建，标 `ocr-low-confidence` | partial |
 | 论文文件缺失 | case.json 指向的路径不存在 | 全盘在 /input 下找 .pdf；找不到则记录"材料缺失" | failed |
 | 模板/deck 缺失或损坏 | pptx_build 退出码 2 | 记录缺什么；无模板不伪造母版 | failed |
