@@ -31,7 +31,7 @@
 - 限制：不做科研绘图美化与图形设计；不生成论文精读结论（主线提取以论文自述
   贡献为准）；扫描件依赖环境 OCR 能力；大图美化排版（多图拼版）从简。
 - 维护：修改 `scripts/` 后必须先跑 `python3 scripts/selfcheck.py`
-  （15 个回归用例：8 正向 + 7 检出），全绿方可交付。
+  （18 个回归用例：11 正向 + 7 检出），全绿方可交付。
 
 ## 文件清单
 
@@ -42,9 +42,9 @@ GITHUB_URL.txt               作品公开链接（附加分用）
 scripts/pdf_extract.py       论文确定性提取（文本/题注/位图/预览）
 scripts/pptx_build.py        纯标准库 PPTX 构建/编辑（模板保真）
 scripts/pptx_render.py       LibreOffice 渲染 PDF+PNG
-scripts/deck_check.py        九项机器门禁
+scripts/deck_check.py        十项机器门禁
 scripts/build_result.py      交付组装 + result.json + 证据映射
-scripts/selfcheck.py         回归题集（15 用例）
+scripts/selfcheck.py         回归题集（18 用例）
 references/storyline.md      主线提取与页级主张设计
 references/evidence_rules.md 证据映射规则
 references/layout_rules.md   模板约束与版面适配
