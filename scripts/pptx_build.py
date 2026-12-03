@@ -74,11 +74,17 @@ class BuildError(Exception):
     pass
 
 
+_XML_ILLEGAL_RE = re.compile(
+    "[^\t\n\r\u0020-\ud7ff\ue000-\ufffd]")
+
+
 def xesc(text):
-    """XML 文本转义。"""
+    """XML 文本转义；先剔除 XML 1.0 非法控制字符（PDF 文本常带 \\x0c
+    分页符等，混入会使整页 XML 无法解析）。"""
     if text is None:
         return ""
-    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+    cleaned = _XML_ILLEGAL_RE.sub("", str(text))
+    return (cleaned.replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
