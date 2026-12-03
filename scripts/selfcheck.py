@@ -334,7 +334,8 @@ def main():
         fulltext = os.path.join(tmp, "fulltext.md")
         with open(fulltext, "w", encoding="utf-8") as f:
             f.write("<!-- p3 -->\nFigure 2: Overall architecture.\n"
-                    "<!-- p4 -->\nTable 1: Main results.\n")
+                    "<!-- p4 -->\nTable 1: Main results. Our method "
+                    "reaches accuracy 92.3 with 2026 models.\n")
         brief = os.path.join(tmp, "brief.json")
         write_json(brief, {"case_id": "selfcheck-01", "slide_limit": 8})
 
@@ -591,6 +592,60 @@ def main():
         ok15 = (rc15 == 0 and any("超出 PDF" in w
                                   for w in rep15["warnings"]))
         results.append(("det-7: 证据页码越界被检出", ok15))
+
+        # 数值保真用例的全文：含真实数值 92.3 / 1,234,567，不含 97.8
+        ft2 = os.path.join(tmp, "fulltext2.md")
+        with open(ft2, "w", encoding="utf-8") as f:
+            f.write("<!-- p3 -->\nFigure 2: Overall architecture.\n"
+                    "<!-- p4 -->\nTable 1: Main results. accuracy 92.3 "
+                    "on 1,234,567 pairs, 2014 edition.\n")
+        caps2 = os.path.join(tmp, "caps2.json")
+        write_json(caps2, caps)
+
+        # det-8: 页面数值 97.8 不在论文中 → error
+        n_plan = base_plan(img)
+        n_plan["slides"][2]["bullets"] = [
+            {"text": "准确率 97.8%（Table 1）", "level": 0}]
+        np_ = os.path.join(tmp, "num_plan.json")
+        write_json(np_, n_plan)
+        ndeck = os.path.join(tmp, "num.pptx")
+        pptx_build.build(n_plan, tpl, None, ndeck, None)
+        rc16, rep16 = deck_check.check(ndeck, np_, caps2, ft2, brief,
+                                       None, None, None)
+        ok16 = (rc16 == 1 and any("numbers" in e and "97.8" in e
+                                  for e in rep16["errors"]))
+        results.append(("det-8: 杜撰数值 97.8 被检出", ok16))
+
+        # pass-9: 真实数值（含千分位/尾随.0 等价）+ 页码定位不误报
+        g_plan = base_plan(img)
+        g_plan["slides"][2]["bullets"] = [
+            {"text": "准确率 92.3%，语料对 1234567 条", "level": 0},
+            {"text": "详见第 4 页 Table 1", "level": 1}]
+        gp = os.path.join(tmp, "good_num_plan.json")
+        write_json(gp, g_plan)
+        gdeck = os.path.join(tmp, "goodnum.pptx")
+        pptx_build.build(g_plan, tpl, None, gdeck, None)
+        rc17, rep17 = deck_check.check(gdeck, gp, caps2, ft2, brief,
+                                       None, None, None)
+        ok17 = (rc17 == 0 and not any("numbers" in e
+                                      for e in rep17["errors"]))
+        results.append(("pass-9: 真实数值与定位数字不误报", ok17))
+
+        # pass-10: number_exemptions 豁免有理由的换算值（可审计）
+        x_plan = base_plan(img)
+        x_plan["slides"][2]["bullets"] = [
+            {"text": "准确率 97.8%（换算自 Table 1）", "level": 0}]
+        x_plan["number_exemptions"] = [
+            {"value": "97.8", "reason": "由 92.3/0.944 换算"}]
+        xp = os.path.join(tmp, "xnum_plan.json")
+        write_json(xp, x_plan)
+        xdeck = os.path.join(tmp, "xnum.pptx")
+        pptx_build.build(x_plan, tpl, None, xdeck, None)
+        rc18, rep18 = deck_check.check(xdeck, xp, caps2, ft2, brief,
+                                       None, None, None)
+        ok18 = (rc18 == 0 and not any("numbers" in e
+                                      for e in rep18["errors"]))
+        results.append(("pass-10: 有理由的数值豁免生效", ok18))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
