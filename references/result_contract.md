@@ -12,7 +12,8 @@
 | `artifacts` | /app/output 下的交付文件清单 |
 | `sources` | 输入材料标识（论文、模板/deck 路径） |
 | `uncertainty` | 逐条不确定性：门禁 warnings、渲染缺失、OCR 低置信、无法核验项 |
-| `change_records` | 逐步记录：build（生成/改写页数与模式）→ check（errors/warnings）→ render（页数）→ agent 备注 |
+| `change_records` | 逐步记录：build（生成/改写页数与模式）→ check（errors/warnings）→ render（页数）→ contract（契约字段自动填充）→ agent 备注 |
+| `version_record` | 题面"渲染与版本记录"要求：工具链（Python 版本、脚本清单）、模板/起始 deck、渲染器、字体清单与本机缺失字体（来自 check_report）、源文件指纹（sha256 前 10 位 + 字节数） |
 
 此外，`case.json` 的 `output_contract` 声明的**每一个字段都必须出现在 result.json 顶层**：脚本只能按已知映射填写，无法填写的置 null 并在 uncertainty 说明；**落盘前由 Agent 逐字段补齐**（例如演示文件相对路径、讲稿说明、页级金标准说明等），不允许留无说明的 null。
 
