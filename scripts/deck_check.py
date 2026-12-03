@@ -89,6 +89,8 @@ def numeric_tokens(text):
         digits = raw.replace(",", "")
         if not re.fullmatch(r"\d+(\.\d+)?", digits):
             continue
+        if "." not in digits and _is_date_like(digits):
+            continue     # 1900–2099 整数按年份处理，不作实验值核验
         if "." in digits or len(digits) >= 4:
             out.append(raw)
     return out
@@ -118,6 +120,45 @@ def build_ft_number_set(fulltext_raw):
         elif re.fullmatch(r"\d+", d):
             s.add(d + ".0")
     return s
+
+
+def png_wh(data):
+    """从图片字节头解析宽高（PNG/JPEG/GIF），失败返回 None。"""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        if len(data) >= 24:
+            w = int.from_bytes(data[16:20], "big")
+            h = int.from_bytes(data[20:24], "big")
+            return (w, h) if w and h else None
+        return None
+    if data[:2] == b"GI" and data[3:6] in (b"87a", b"89a"):
+        w = data[6] | (data[7] << 8)
+        h = data[8] | (data[9] << 8)
+        return (w, h) if w and h else None
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        n = len(data)
+        while i + 9 < n:                       # 扫 SOF0/SOF2 段取尺寸
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                          0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                h = int.from_bytes(data[i + 5:i + 7], "big")
+                w = int.from_bytes(data[i + 7:i + 9], "big")
+                return (w, h) if w and h else None
+            if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                i += 2
+                continue
+            seg = int.from_bytes(data[i + 2:i + 4], "big")
+            i += 2 + seg
+        return None
+    return None
+
+
+def _is_date_like(d):
+    """年份类数字（1900-2099）不作为实验值核验。"""
+    return re.fullmatch(r"(19|20)\d\d", d) is not None
 
 
 def char_width_em(ch):
@@ -428,18 +469,31 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
         # ---- numbers: 数值保真（题面失败模式"数值在搬运中被改写"）----
         # 仅检本稿生成/改写的页面；模板原样继承页不参与
         if ft_nums and sp not in inherited:
+            # 全文数值集过小时（表格多为整图、扫描质量差）降级为警告，
+            # 避免把正确内容误判为杜撰；每页最多报 3 条，控制修复预算
+            soft = len(ft_nums) < 20
             plain_text = " ".join(t for _k, t in groups)
+            bad = []
             for tok in numeric_tokens(plain_text):
                 if num_variants(tok) & ft_nums:
                     continue
-                if any(v in exemptions
-                       for v in num_variants(tok)):
+                if any(v in exemptions for v in num_variants(tok)):
                     continue        # page_plan 显式豁免（可审计）
-                errors.append(
-                    "numbers: 第 %d 页数值 %s 在论文全文中不存在"
-                    "（改写/杜撰风险；如为换算值请在该页 evidence "
-                    "quote 中给出原值并在备注说明换算；确属图表整图"
-                    "数值可加 number_exemptions 豁免）" % (i, tok))
+                bad.append(tok)
+            for tok in bad[:3]:
+                msg = ("numbers: 第 %d 页数值 %s 在论文全文中不存在"
+                       "（改写/杜撰风险；如为换算值请在该页 evidence "
+                       "quote 中给出原值并在备注说明换算；确属图表整图"
+                       "数值可加 number_exemptions 豁免）" % (i, tok))
+                if soft:
+                    warnings.append(msg + "（全文数值集仅 %d 个，"
+                                    "降级为警告）" % len(ft_nums))
+                else:
+                    errors.append(msg)
+            if len(bad) > 3:
+                (warnings if soft else errors).append(
+                    "numbers: 第 %d 页另有 %d 个数值未检索到（同类问题，"
+                    "请统一核对）" % (i, len(bad) - 3))
         notes = notes_text_of(deck, sp)
         if notes is None:
             if sp in inherited:
@@ -517,7 +571,10 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
         rn = rels_base(sp)
         rels = parse_rels(deck.text(rn)) if rn in deck.parts else []
         rid2t = {r[0]: r for r in rels}
-        for blip in root.iter("{%s}blip" % NS_A):
+        for pic_el in root.iter("{%s}pic" % NS_P):
+            blip = pic_el.find(".//{%s}blip" % NS_A)
+            if blip is None:
+                continue
             embed = blip.get("{%s}embed" % NS_R)
             if not embed:
                 continue
@@ -529,13 +586,30 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
             tgt = resolve_target(sp, rel[2])
             if tgt not in deck.parts:
                 errors.append("images: 第 %d 页图片部件缺失 %s" % (i, tgt))
-            else:
-                head = deck.parts[tgt][:4]
-                if not (head[:3] == b"\xff\xd8\xff"
-                        or head == b"\x89PNG"
-                        or head[:2] == b"GI"):
-                    warnings.append("images: 第 %d 页 %s 非 PNG/JPEG/GIF"
-                                    "签名，渲染可能失败" % (i, tgt))
+                continue
+            data = deck.parts[tgt]
+            head = data[:4]
+            if not (head[:3] == b"\xff\xd8\xff"
+                    or head == b"\x89PNG"
+                    or head[:2] == b"GI"):
+                warnings.append("images: 第 %d 页 %s 非 PNG/JPEG/GIF"
+                                "签名，渲染可能失败" % (i, tgt))
+            # 宽高比失真：pic 框比例与图片原始比例差 >12% 时渲染会拉伸
+            ext = pic_el.find(".//{%s}ext" % NS_A)
+            wh = png_wh(data)
+            if ext is not None and wh:
+                cx_emu = int(ext.get("cx", 0) or 0)
+                cy_emu = int(ext.get("cy", 0) or 0)
+                if cx_emu > 0 and cy_emu > 0:
+                    box_ratio = cx_emu / cy_emu
+                    img_ratio = wh[0] / wh[1]
+                    drift = abs(box_ratio - img_ratio) / img_ratio
+                    if drift > 0.12:
+                        warnings.append(
+                            "images: 第 %d 页 %s 框比例 %.2f 与原图 "
+                            "%.2f 差 %.0f%%，渲染可能拉伸失真"
+                            % (i, tgt.rsplit("/", 1)[-1], box_ratio,
+                               img_ratio, drift * 100))
 
     # ---- evidence ----------------------------------------------------
     # （plan 已在前面加载，供数值豁免与证据闭合共用）
@@ -609,24 +683,35 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
         warnings.append("render: 未提供渲染报告，版面未做真实渲染核验")
 
     # ---- fonts --------------------------------------------------------
+    # 只取实际生效的字体：<a:latin>/<a:ea>/<a:cs> 的 typeface。
+    # 主题里的 <a:font script="Thai" typeface="…"/> 是各语种回退表，
+    # Office 主题人人自带，计入只会制造"本机缺 20 个字体"的误报噪音。
+    used_fonts = set()
+    font_re = re.compile(
+        r'<a:(?:latin|ea|cs)\b[^>]*\btypeface="([^"+][^"]*)"')
+    for name in deck.parts:
+        if name.endswith(".xml") and \
+                re.match(r"ppt/(slides|notesSlides|slideLayouts)/", name):
+            used_fonts.update(font_re.findall(deck.text(name)))
+    used_fonts = {f for f in used_fonts if f.strip()}
+    missing_fonts = []
     if shutil.which("fc-list"):
         try:
             out = subprocess.run(["fc-list", ":", "family"],
                                  capture_output=True, timeout=60).stdout
             installed = {x.strip().lower()
                          for x in out.decode("utf-8", "replace").split("\n")}
-            used = set()
-            for name in deck.parts:
-                if name.endswith(".xml") and \
-                        re.match(r"ppt/(slides|notesSlides)/", name):
-                    used.update(re.findall(
-                        r'typeface="([^"+][^"]*)"', deck.text(name)))
-            missing = {f for f in used
-                       if f.lower() not in installed
-                       and not any(f.lower() in i for i in installed)}
-            for f in sorted(missing):
+            missing_fonts = sorted(
+                f for f in used_fonts
+                if f.lower() not in installed
+                and not any(f.lower() in i for i in installed))
+            for f in missing_fonts[:8]:
                 warnings.append("fonts: 字体 %s 本机缺失，换机可能替换"
                                 % f)
+            if len(missing_fonts) > 8:
+                warnings.append("fonts: 另有 %d 个显式字体本机缺失"
+                                "（同类问题，建议改用模板主题字体）"
+                                % (len(missing_fonts) - 8))
         except Exception:
             pass
 
@@ -634,6 +719,8 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
               "slide_limit": limit,
               "errors": errors, "warnings": warnings,
               "evidence_refs_checked": n_evid,
+              "fonts_used": sorted(used_fonts),
+              "fonts_missing_local": missing_fonts,
               "pass": not errors}
     if out_path:
         with open(out_path, "w", encoding="utf-8") as f:
