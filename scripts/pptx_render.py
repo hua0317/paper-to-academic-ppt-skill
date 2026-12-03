@@ -35,15 +35,58 @@ def run(cmd, timeout=300, env=None):
         return 127, b"", str(exc).encode()
 
 
-def find_renderer():
+RESOURCES_CANDIDATES = (
+    os.environ.get("RESOURCES_YAML", ""),
+    "/input/environment/resources.yaml",
+    "environment/resources.yaml",
+    "/app/environment/resources.yaml",
+    "/app/work/environment/resources.yaml",
+)
+
+
+def renderer_from_resources(warnings):
+    """从 environment/resources.yaml 探测渲染器命令（无 yaml 库，行扫描）。
+
+    匹配含 office-renderer/soffice/libreoffice 的行中的可执行路径或命令名。
+    """
+    for cand in RESOURCES_CANDIDATES:
+        if not cand or not os.path.isfile(cand):
+            continue
+        try:
+            with open(cand, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            low = line.lower()
+            if not any(k in low for k in
+                       ("office-renderer", "soffice", "libreoffice")):
+                continue
+            # 提取行内第一个可执行路径或裸命令名
+            for m in re.finditer(r"(/[\w\-\./]+(?:soffice|libreoffice)[\w\-\.]*)",
+                                 line):
+                if os.path.isfile(m.group(1)):
+                    return m.group(1)
+            m = re.search(r"\b(soffice|libreoffice)\b", low)
+            if m and which(m.group(1)):
+                return which(m.group(1))
+        warnings.append("resources.yaml 提到渲染器但未解析到可执行路径：%s"
+                        % cand)
+    return None
+
+
+def find_renderer(warnings=None):
+    warnings = warnings if warnings is not None else []
     cand = os.environ.get("OFFICE_RENDERER")
     if cand and os.path.isfile(cand):
         return cand
+    if cand and which(cand):
+        return which(cand)
     for name in ("soffice", "libreoffice"):
         p = which(name)
         if p:
             return p
-    return None
+    return renderer_from_resources(warnings)
 
 
 def pdf_pages(pdf_path):
@@ -76,7 +119,7 @@ def main(argv=None):
         print("RENDER-ERROR: deck 不存在：%s" % args.deck, file=sys.stderr)
         return 2
 
-    renderer = find_renderer()
+    renderer = find_renderer(report["warnings"])
     if not renderer:
         report["warnings"].append(
             "无可用 Office 渲染器（soffice/libreoffice/OFFICE_RENDERER "
