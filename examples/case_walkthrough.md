@@ -34,4 +34,4 @@
 
 自测产物不进提交包；任何人可用一篇公开论文与任意模板按
 examples/minimal_example.md 的 5 步复跑同一管线，并用
-`scripts/selfcheck.py`（12 用例）验证脚本行为一致。
+`scripts/selfcheck.py`（15 用例）验证脚本行为一致。
