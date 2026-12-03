@@ -234,8 +234,15 @@ def notes_text_of(deck, slide_part):
 
 
 def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
-          template_path, render_report_path, out_path):
+          template_path, render_report_path, out_path, meta_path=None):
     errors, warnings = [], []
+    pdf_pages = 0
+    if meta_path and os.path.isfile(meta_path):
+        try:
+            with open(meta_path, encoding="utf-8") as f:
+                pdf_pages = int(json.load(f).get("pages") or 0)
+        except Exception:
+            pdf_pages = 0
     try:
         deck = Deck(deck_path)
     except (zipfile.BadZipFile, KeyError, OSError) as exc:
@@ -443,6 +450,11 @@ def check(deck_path, plan_path, captions_path, fulltext_path, brief_path,
             if not ev.get("page"):
                 warnings.append("evidence: %s 的 %s 缺页码定位"
                                 % (slide.get("id"), ev.get("ref")))
+            elif pdf_pages and int(ev.get("page") or 0) > pdf_pages:
+                warnings.append("evidence: %s 的 %s 页码 p.%s 超出 PDF "
+                                "总页数 %d（定位错误风险）"
+                                % (slide.get("id"), ev.get("ref"),
+                                   ev.get("page"), pdf_pages))
             quote = ev.get("quote")
             if quote and fulltext_sq:
                 if squash(quote) not in fulltext_sq:
@@ -519,11 +531,12 @@ def main(argv=None):
     ap.add_argument("--brief", help="brief.json（页数上限等约束）")
     ap.add_argument("--template", help="原始模板（保真比对）")
     ap.add_argument("--render-report", help="render_report.json")
+    ap.add_argument("--meta", help="meta.json（校验证据页码不超 PDF 页数）")
     ap.add_argument("--out", help="check_report.json 输出路径")
     args = ap.parse_args(argv)
     rc, report = check(args.deck, args.plan, args.captions, args.fulltext,
                        args.brief, args.template, args.render_report,
-                       args.out)
+                       args.out, meta_path=args.meta)
     if report is None:
         return 2
     for e in report["errors"]:
