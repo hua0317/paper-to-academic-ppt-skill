@@ -76,12 +76,7 @@ python3 $SK/scripts/build_result.py --case /input/case.json \
 
 ### 第 1 步：确定性提取（脚本，约 10–30 秒）
 
-```bash
-python3 <SKILL_DIR>/scripts/pdf_extract.py /input/…/paper.pdf \
-    --out /app/work/extract --output /app/output --case /input/case.json
-```
-
-产物：`digest.md`（启发式速览：首页摘要 + 章节索引 + 结论段，**先读它定位**，再按页码回 `fulltext.md` 精读，节省预算）、`fulltext.md`（含 `<!-- pN -->` 页码锚点）、`captions.json`（全部图/表题注及页码）、`images/`（内嵌位图 p{页}-{序号}.png）、`pages/`（整页 PNG 预览）、`meta.json`（加密/文字层标志），并在 `/app/output` 写入 stub `result.json`（预算安全网，绝不覆盖已有结果）。
+命令见快速开始第 1 步（`--case /input/case.json` 用于同时写 stub result.json）。产物：`digest.md`（启发式速览：首页摘要 + 章节索引 + 结论段，**先读它定位**，再按页码回 `fulltext.md` 精读，节省预算）、`fulltext.md`（含 `<!-- pN -->` 页码锚点）、`captions.json`（全部图/表题注及页码）、`images/`（内嵌位图 p{页}-{序号}.png）、`pages/`（整页 PNG 预览）、`meta.json`（加密/文字层标志），并在 `/app/output` 写入 stub `result.json`（预算安全网，绝不覆盖已有结果）。
 
 - **先看 `captions.json` 建立论文图表清单**，再用 `pages/` 预览目视核对每张图的内容与类型（实验数据图 vs 示意图）；纯矢量图的论文 `images/` 可能为空，挂图改用整页预览裁剪区域（见第 2 步）。
 - 案例含多份 PDF（主文 + 补充材料）时：每份各跑一次提取到独立子目录（`extract/main`、`extract/supp`），证据 `ref` 用论文真实编号（主文 Figure 2 与补充 Figure S1 不混淆），`note` 标 `补充材料`。
@@ -118,11 +113,7 @@ edit 模式追加规则：逐页给出 `action ∈ replace|keep|drop|new` 与 `t
 
 ### 第 3 步：构建可编辑 PPTX（脚本，确定性）
 
-```bash
-python3 <SKILL_DIR>/scripts/pptx_build.py --plan /app/work/page_plan.json \
-    --out /app/output/deck.pptx --report /app/work/build_log.json \
-    [--template /input/…/template.pptx] [--deck /input/…/start.pptx]
-```
+命令见快速开始第 3 步；edit 模式把 `--template` 换成 `--deck /input/…/start.pptx`（或同时给出：以 `--deck` 为底、`--template` 供保真比对）。
 
 - 纯标准库实现：保留模板全部母版、版式、主题、页脚；新页文字走占位符继承版式位置与字体，图片显式定位等比缩放，备注写入 notesSlide（模板无 notesMaster 时自动补最小母版）。
 - 版式选择按 `layout` 提示：`title|content|two_content|section|blank`；版式无标题占位符时自动改显式文本框并记录警告。
@@ -130,35 +121,14 @@ python3 <SKILL_DIR>/scripts/pptx_build.py --plan /app/work/page_plan.json \
 
 ### 第 4 步：真实渲染 + 机器门禁（脚本）
 
-```bash
-python3 <SKILL_DIR>/scripts/pptx_render.py --deck /app/output/deck.pptx \
-    --outdir /app/output/render --report /app/work/render_report.json
-
-python3 <SKILL_DIR>/scripts/deck_check.py --deck /app/output/deck.pptx \
-    --plan /app/work/page_plan.json --captions /app/work/extract/captions.json \
-    --fulltext /app/work/extract/fulltext.md --brief /app/work/brief.json \
-    --template /input/…/template.pptx \
-    --render-report /app/work/render_report.json \
-    --meta /app/work/extract/meta.json \
-    --out /app/work/check_report.json
-```
-
-门禁项：包结构与关系闭合、页数上限、备注存在且不与页面重复、**数值保真**（页面上带小数或 ≥4 位的数值必须能在论文全文中检索到，含千分位与 .0 等价写法；找不到即报错——直接封堵"数值与单位在搬运中被改写"）、文本溢出估计（>110% 报错）、图片完整性、**证据闭合**（引用的图表编号必须存在于论文题注、quote 必须能在原文检索到、页码不超论文总页数）、模板母版逐字节未动、渲染 PDF 页数与 deck 一致、显式字体本机可查。
+命令见快速开始第 4 步（deck_check 需 `--meta` 才能核验证据页码越界）。门禁项：包结构与关系闭合、页数上限、备注存在且不与页面重复、**数值保真**（页面数值必须能在论文全文检索到，含千分位与 .0 等价；找不到即报错——封堵"数值与单位在搬运中被改写"）、文本溢出估计（>110% 报错）、图片完整性与宽高比失真、**证据闭合**（引用编号存在于题注、quote 可检索、页码不超总页数）、模板母版逐字节未动、渲染 PDF 页数与 deck 一致、显式字体本机可查。
 
 - 逐条修复 `errors` 后**重建并复跑**；只剩 `warnings` 时逐条判断是否可解释，可解释项写入 `result.json` 的 `uncertainty`，禁止默默略过。
 - 渲染器不可用（退出码 3）时：结构与证据核验照常，在 `uncertainty` 如实记录"未经真实渲染核验"，`status` 至多 `partial`——不得伪造预览。
 
 ### 第 5 步：组装交付
 
-```bash
-python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
-    --brief /app/work/brief.json --plan /app/work/page_plan.json \
-    --check /app/work/check_report.json --build-log /app/work/build_log.json \
-    --render-report /app/work/render_report.json --outdir /app/output \
-    --include /app/output/deck.pptx --include /app/output/render \
-    --include /app/work/page_plan.json --include /app/work/check_report.json \
-    --note "<一句话说明本次构建的关键决策>"
-```
+命令见快速开始第 5 步，另加 `--note "<一句话说明本次构建的关键决策>"`（写入 change_records）。
 
 - 生成 `result.json`（含 `output_contract` 全部字段、`case_id`、`status ∈ success|partial|failed|undetermined|refused`、`sources`、`uncertainty`、`change_records`）与页级证据映射 `evidence_map.json/md`。
 - **脚本无法填写的 contract 字段会置 null 并列入 uncertainty**：落盘前由你按任务要求补齐（如演示文件相对路径、备注说明等），每个字段都必须有值或显式说明无法填写的原因。
@@ -187,7 +157,7 @@ python3 <SKILL_DIR>/scripts/build_result.py --case /input/case.json \
 - `scripts/pptx_render.py`：LibreOffice headless 渲染 PDF + 逐页 PNG。
 - `scripts/deck_check.py`：十项机器门禁（结构/页数/备注/数值/溢出/图片/证据/模板/渲染/字体）。
 - `scripts/build_result.py`：交付组装与 `result.json`/证据映射生成。
-- `scripts/selfcheck.py`：内置回归题集（18 用例），修改脚本后先复跑。
+- `scripts/selfcheck.py`：内置回归题集（20 用例），修改脚本后先复跑。
 - `references/`：主线提取、证据规则、版面规则、备注规则、异常细目、result 契约、增益设计与创新证据（evaluation_design.md）。
 - `assets/`：page_plan / evidence_map / result 三个 JSON Schema。
 - `examples/minimal_example.md`：最小调用示例（示意输出已标明为示例）。
