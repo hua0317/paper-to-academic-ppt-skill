@@ -19,6 +19,21 @@
     {"step": "build", "detail": "pptx_build：生成或改写页数与模式"},
     {"step": "check", "detail": "deck_check：errors/warnings 计数"},
     {"step": "render", "detail": "渲染 PDF 页数与 PNG 预览数"},
+    {"step": "contract", "detail": "output_contract 字段自动填充清单"},
     {"step": "agent", "detail": "<Agent 补充的关键决策说明>"}
-  ]
+  ],
+  "version_record": {
+    "toolchain": {"python": "3.x.x",
+                  "skill": "paper-to-academic-ppt",
+                  "scripts": ["pdf_extract.py", "pptx_build.py",
+                              "pptx_render.py", "deck_check.py",
+                              "build_result.py"]},
+    "template": "<模板路径或 null>",
+    "start_deck": "<edit 模式起始 deck 或 null>",
+    "renderer": "<soffice 路径或 null>",
+    "fonts_used": [],
+    "fonts_missing_local": [],
+    "source_fingerprints": [
+      {"file": "paper.pdf", "sha256_10": "…", "bytes": 0}]
+  }
 }
