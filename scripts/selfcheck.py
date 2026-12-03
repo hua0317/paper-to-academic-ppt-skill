@@ -34,6 +34,39 @@ NS_P = pptx_build.NS_P
 NS_R = pptx_build.NS_R
 
 
+def make_image_pdf(path):
+    """生成含一张内嵌位图的最小合法 PDF（stdlib，供幂等性回归）。"""
+    rgb = bytes([200, 30, 30] * 4)          # 2x2 像素
+    img = zlib.compress(rgb)
+    content = b"q 100 0 0 100 50 500 cm /Im1 Do Q"
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content
+        + b"\nendstream",
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 "
+        b"/ColorSpace /DeviceRGB /BitsPerComponent 8 "
+        b"/Filter /FlateDecode /Length %d >>\nstream\n" % len(img)
+        + img + b"\nendstream",
+    ]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref_pos = len(out)
+    out += b"xref\n0 %d\n" % (len(objs) + 1)
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF"
+            % (len(objs) + 1, xref_pos))
+    with open(path, "wb") as f:
+        f.write(out)
+
+
 def make_png(w, h, rgb=(200, 30, 30)):
     """生成合法 PNG（纯色）。"""
     def chunk(tag, data):
@@ -440,6 +473,80 @@ def main():
                         "页数上限不崩", ok9))
         write_json(caps_path, caps)
         write_json(brief, {"case_id": "selfcheck-01", "slide_limit": 8})
+
+        # det-6: 备注复读页面文字必须被检出
+        dup_text = "纯注意力架构取代循环结构实现完全并行训练效率显著提升"
+        dup_plan = {"case_id": "selfcheck-01", "mode": "new",
+                    "slides": [{
+                        "id": "DUP1", "layout": "content",
+                        "title": "复读测试",
+                        "bullets": [{"text": dup_text, "level": 0},
+                                    {"text": "位置编码提供序列顺序信息",
+                                     "level": 0}],
+                        "notes": dup_text + "位置编码提供序列顺序信息",
+                        "evidence": [{"type": "section", "ref": "S1",
+                                      "page": 1}]}]}
+        dp = os.path.join(tmp, "dup_plan.json")
+        write_json(dp, dup_plan)
+        ddeck = os.path.join(tmp, "dup.pptx")
+        pptx_build.build(dup_plan, tpl, None, ddeck, None)
+        rc10, rep10 = deck_check.check(ddeck, dp, caps_path, fulltext,
+                                       brief, None, None, None)
+        ok10 = (rc10 == 0 and any("notes" in w and "重复" in w
+                                  for w in rep10["warnings"]))
+        results.append(("det-6: 备注复读页面文字被检出", ok10))
+
+        # pass-5: 契约字段自动填充纯函数（含无渲染器时的诚实缺失）
+        import build_result
+        keys = ["presentation_file", "evidence_map", "render_pdf",
+                "speaker_notes", "unknown_field"]
+        f1, m1 = build_result.autofill_contract_fields(
+            keys, deck_ok=True, render_pdf="deck.pdf")
+        f2, m2 = build_result.autofill_contract_fields(
+            keys, deck_ok=True, render_pdf=None)
+        ok11 = (f1.get("presentation_file") == "deck.pptx"
+                and "render" in f1.get("render_pdf", "")
+                and "speaker_notes" in f1
+                and m1 == ["unknown_field"]
+                and "render_pdf" in m2 and "render_pdf" not in f2)
+        results.append(("pass-5: 契约字段自动填充（含诚实缺失）", ok11))
+
+        # pass-6: 重复提取幂等（images/pages 不因重跑翻倍错位）
+        import pdf_extract
+        if pdf_extract.which("pdftotext") and pdf_extract.which("pdfimages"):
+            ipdf = os.path.join(tmp, "img.pdf")
+            make_image_pdf(ipdf)
+            counts = []
+            for _round in range(2):
+                w = []
+                _m, _pt, imgs, _pv = pdf_extract.poppler_extract(
+                    ipdf, tmp, 2, w)
+                counts.append(len(imgs))
+            ok12 = counts[0] >= 1 and counts[0] == counts[1]
+        else:
+            ok12 = True   # 无 poppler 环境时跳过
+        results.append(("pass-6: 重复提取幂等（images 不翻倍）", ok12))
+
+        # pass-7: 计划文本含 PDF 控制字符（\x0c/\x01）不产生非法 XML
+        ctrl_plan = {"case_id": "selfcheck-01", "mode": "new",
+                     "slides": [{
+                         "id": "CTL1", "layout": "content",
+                         "title": "控制字符测试\x0c",
+                         "bullets": [{"text": "跨页引用\x0c含\x01控制符",
+                                      "level": 0}],
+                         "notes": "备注含\x0c分页符与\x07响铃，应被剔除后"
+                                  "正常生成页面。",
+                         "evidence": [{"type": "section", "ref": "S1",
+                                       "page": 1}]}]}
+        cp = os.path.join(tmp, "ctrl_plan.json")
+        write_json(cp, ctrl_plan)
+        cdeck = os.path.join(tmp, "ctrl.pptx")
+        pptx_build.build(ctrl_plan, tpl, None, cdeck, None)
+        rc13, rep13 = deck_check.check(cdeck, cp, caps_path, fulltext,
+                                       brief, None, None, None)
+        ok13 = (rc13 == 0
+                and not any("XML" in e for e in rep13["errors"]))
+        results.append(("pass-7: 控制字符被剔除，XML 合法", ok13))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
