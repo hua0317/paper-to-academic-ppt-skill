@@ -593,12 +593,17 @@ def main():
                                   for w in rep15["warnings"]))
         results.append(("det-7: 证据页码越界被检出", ok15))
 
-        # 数值保真用例的全文：含真实数值 92.3 / 1,234,567，不含 97.8
+        # 数值保真用例的全文：含真实数值 92.3 / 1,234,567，不含 97.8；
+        # 数值集刻意 ≥20 个，走"严格 error"路径（小集合会降级警告）
         ft2 = os.path.join(tmp, "fulltext2.md")
         with open(ft2, "w", encoding="utf-8") as f:
             f.write("<!-- p3 -->\nFigure 2: Overall architecture.\n"
                     "<!-- p4 -->\nTable 1: Main results. accuracy 92.3 "
-                    "on 1,234,567 pairs, 2014 edition.\n")
+                    "on 1,234,567 pairs, 2014 edition. "
+                    "Baselines score 88.1, 89.4, 90.2, 91.5, 85.7, 79.3, "
+                    "81.6, 82.9, 84.0, 86.2, 87.5, 90.8, 91.1, 92.0, "
+                    "93.4, 94.6, 95.2, 88.9, 89.1, 90.0 respectively "
+                    "across 12 settings with 3 seeds each.\n")
         caps2 = os.path.join(tmp, "caps2.json")
         write_json(caps2, caps)
 
@@ -646,6 +651,37 @@ def main():
         ok18 = (rc18 == 0 and not any("numbers" in e
                                       for e in rep18["errors"]))
         results.append(("pass-10: 有理由的数值豁免生效", ok18))
+
+        # det-9: 全文数值集过小时降级为警告（不误伤正确内容）
+        ft3 = os.path.join(tmp, "fulltext3.md")
+        with open(ft3, "w", encoding="utf-8") as f:
+            f.write("<!-- p4 -->\nTable 1: Main results, accuracy 92.3.\n")
+        rc19, rep19 = deck_check.check(ndeck, np_, caps2, ft3, brief,
+                                       None, None, None)
+        ok19 = (rc19 == 0 and any("numbers" in w and "降级为警告" in w
+                                  for w in rep19["warnings"])
+                and not any("numbers" in e for e in rep19["errors"]))
+        results.append(("det-9: 数值集过小降级警告不误伤", ok19))
+
+        # pass-11: 本 Skill 自带的 JSON 资源必须可解析
+        #（此前 page_plan.schema.json 曾因隐式字符串拼接写法语义出错）
+        skill_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        bad_json = []
+        for root_dir in (os.path.join(skill_dir, "assets"),
+                         os.path.join(skill_dir, "examples")):
+            if not os.path.isdir(root_dir):
+                continue
+            for fn in os.listdir(root_dir):
+                if not fn.endswith(".json"):
+                    continue
+                fp = os.path.join(root_dir, fn)
+                try:
+                    with open(fp, encoding="utf-8") as f:
+                        json.load(f)
+                except Exception as exc:
+                    bad_json.append("%s: %s" % (fn, str(exc)[:60]))
+        ok20 = not bad_json
+        results.append(("pass-11: 自带 JSON 资源可解析", ok20))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
