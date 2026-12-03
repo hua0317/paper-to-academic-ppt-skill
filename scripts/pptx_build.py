@@ -697,14 +697,25 @@ def build(plan, template_path, deck_path, out_path, report_path):
         bullets = slide.get("bullets") or []
         body2 = slide.get("body2") or []
         main_bodies = [p for p in bphs if p["type"] != "subTitle"]
-        if bullets and main_bodies:
+        if (bullets or body2) and main_bodies:
+            merge_body2 = body2 and len(main_bodies) < 2
             paras = "".join(para_xml(b.get("text", ""), b.get("level", 0),
                                      sz=b.get("font_size"))
                             for b in bullets)
+            if merge_body2:
+                # 版式仅一个正文占位符：body2 并入正文末尾，不得丢内容
+                warnings.append("slide %s: 版式仅 1 个正文占位符，body2 已"
+                                "并入正文末尾" % slide.get("id"))
+                paras += "".join(para_xml(b.get("text", ""),
+                                          b.get("level", 0),
+                                          sz=b.get("font_size"))
+                                 for b in body2)
+            if not paras:
+                paras = para_xml("")   # txBody 至少一段，防空正文非法 XML
             shapes.append(placeholder_sp_xml(
                 sid, "Content", "body", main_bodies[0]["idx"], paras))
             sid += 1
-            if body2 and len(main_bodies) >= 2:
+            if body2 and not merge_body2:
                 paras2 = "".join(para_xml(b.get("text", ""),
                                           b.get("level", 0),
                                           sz=b.get("font_size"))
@@ -712,16 +723,16 @@ def build(plan, template_path, deck_path, out_path, report_path):
                 shapes.append(placeholder_sp_xml(
                     sid, "Content2", "body", main_bodies[1]["idx"], paras2))
                 sid += 1
-            elif body2:
-                warnings.append("slide %s: 版式仅 1 个正文占位符，body2 并入"
-                                "正文末尾" % slide.get("id"))
-        elif bullets:
+        elif bullets or body2:
+            if body2:
+                warnings.append("slide %s: 版式无正文占位符，body2 随正文"
+                                "并入显式文本框" % slide.get("id"))
             box = (int(slide_cx * 0.05), int(slide_cy * 0.17),
                    int(slide_cx * 0.90 if not img_rids else slide_cx * 0.48),
                    int(slide_cy * 0.75))
             paras = "".join(para_xml(b.get("text", ""), b.get("level", 0),
                                      sz=b.get("font_size"))
-                            for b in bullets)
+                            for b in (bullets + body2))
             shapes.append(textbox_sp_xml(sid, "ContentText", box, paras))
             sid += 1
         # 图片
