@@ -66,7 +66,7 @@
 
 ## 五、失效模式档案（对策 → 回归用例）
 
-| 失效模式 | 对策 | 回归（selfcheck 9 用例） |
+| 失效模式 | 对策 | 回归（selfcheck 13 用例） |
 |---|---|---|
 | 引用不存在的图表编号 | 题注存在性门禁 | det-1 |
 | 长文本溢出页面 | 继承框溢出估计 | det-2 |
@@ -75,9 +75,13 @@
 | PDF 内嵌位图页码错位 | `pdfimages -list` 纯函数解析 | det-5 |
 | Fig./Figure 编号不一致误报 | norm_label 归一化 | pass-4 |
 | 跨行 quote 误报 | 去空白比对 | pass-4 |
+| 备注复读页面文字 | 相似度检出（>0.9 且 >30 字） | det-6 |
 | 构建产物结构损坏 | python-pptx 交叉验证（开发侧） | pass-2 |
 | new/edit 模式页数与备注错乱 | 双模式正向用例 | pass-1、pass-3 |
+| 契约字段留空拉低完整性 | 关键词映射自动填充 + 诚实缺失 | pass-5 |
+| 提取重跑产物混排 | images/pages 清场后再提取 | pass-6 |
+| PDF 控制字符混入文本 | xesc 先剔除 XML 非法字符 | pass-7 |
 
 开发过程中实际修复并钉入回归的缺陷另见仓库提交历史（根 rels 解析、
 pdfimages 中文路径写盘、presentation 补丁静默失败、MIME 映射、
-"figure" 归一化误改等）。
+"figure" 归一化误改、加密 PDF 的 poppler→PyMuPDF 两阶段回退等）。
